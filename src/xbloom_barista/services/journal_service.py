@@ -16,6 +16,7 @@ from ..domain.models import (
     RefinementSuggestion,
     TastingFeedback,
 )
+from ..i18n import Language, resolve_lang, t
 from ..knowledge_base.loader import KnowledgeBase
 from ..storage.journal import JournalStore, generate_ulid
 
@@ -37,8 +38,10 @@ def build_agent_context(
     bean_id: str | None = None,
     iced: bool = False,
     include_simulated: bool = False,
+    lang: Language | None = None,
 ) -> dict[str, Any]:
     """Assemble everything an AI barista needs in one structured call."""
+    eff_lang = resolve_lang(lang, config.language)
     store = JournalStore(config)
     kb = KnowledgeBase()
 
@@ -79,10 +82,20 @@ def build_agent_context(
     archetypes = kb.recommend_archetypes(
         process=bean.process if bean else None,
         roast_level=bean.roast_level if bean else None,
+        dripper=config.default_dripper,
         iced=iced,
+        lang=eff_lang,
+    )
+    curated_recipes = kb.recommend_recipes(
+        process=bean.process if bean else None,
+        roast_level=bean.roast_level if bean else None,
+        dripper=config.default_dripper,
+        iced=iced,
+        lang=eff_lang,
     )
 
     return {
+        "language": eff_lang,
         "bean": (
             {
                 **bean.model_dump(mode="json"),
@@ -105,6 +118,7 @@ def build_agent_context(
         ],
         "similar_high_rated_brews": similar_brews[:5],
         "recommended_archetypes": archetypes,
+        "recommended_recipes": curated_recipes,
         "device_constraints": {
             "default_dripper": config.default_dripper,
             "water_source": config.water_source,
@@ -132,12 +146,15 @@ def record_tasting_feedback(
     return JournalStore(config).record_tasting(brew_id, tasting)
 
 
-def suggest_refinement(config: AppConfig, brew_id: str) -> RefinementSuggestion:
+def suggest_refinement(
+    config: AppConfig, brew_id: str, *, lang: Language | None = None
+) -> RefinementSuggestion:
     """Deterministic single-variable extraction refinement engine.
 
     Produces bounded, explainable candidate adjustments (grind +/-2..4, temp +/-1..2 °C,
-    RPM +/-10, or ratio +/-1.0) so the agent chooses and explains instead of improvising wildly.
+    RPM +/-10, or ratio +/-1.0) in the selected language (`zh` default, or `en`).
     """
+    eff_lang = resolve_lang(lang, config.language)
     store = JournalStore(config)
     brew = store.get_brew(brew_id)
     if brew.tasting is None:
@@ -149,9 +166,9 @@ def suggest_refinement(config: AppConfig, brew_id: str) -> RefinementSuggestion:
         )
 
     recipe = Recipe.model_validate(brew.recipe_snapshot)
-    t = brew.tasting
-    defects = set(t.defects)
-    bal = t.balance
+    tasting = brew.tasting
+    defects = set(tasting.defects)
+    bal = tasting.balance
 
     is_under = "sour" in defects or "under_extracted" in defects or bal.acidity >= 1
     is_over = "bitter" in defects or "astringent" in defects or bal.bitterness >= 1
@@ -172,16 +189,16 @@ def suggest_refinement(config: AppConfig, brew_id: str) -> RefinementSuggestion:
                 parameter="grinder.size",
                 current=grind,
                 proposed=new_grind,
-                delta_desc=f"+{new_grind - grind} steps coarser",
-                reason="Coarsen slightly to reduce channeling and fines-driven astringency before chasing higher extraction.",
+                delta_desc=t("refine.mixed.grind_delta", eff_lang, delta=new_grind - grind),
+                reason=t("refine.mixed.grind_reason", eff_lang),
             )
         else:
             primary = RefinementChange(
                 parameter=f"pours[{last_pour_idx}].pattern",
                 current=recipe.pours[last_pour_idx].pattern,
                 proposed="center",
-                delta_desc="switch final pour to center",
-                reason="Reduce late-stage agitation to calm uneven extraction/astringency.",
+                delta_desc=t("refine.mixed.pattern_delta", eff_lang),
+                reason=t("refine.mixed.pattern_reason", eff_lang),
             )
         alts: list[RefinementChange] = []
         if isinstance(last_temp, int) and last_temp > spec.TEMP_MIN_C + 2:
@@ -190,19 +207,19 @@ def suggest_refinement(config: AppConfig, brew_id: str) -> RefinementSuggestion:
                     parameter=f"pours[{last_pour_idx}].temperature",
                     current=last_temp,
                     proposed=last_temp - 2,
-                    delta_desc="-2 °C on final pour",
-                    reason="Lower late-extraction temperature to curb dry astringent finish.",
+                    delta_desc=t("refine.mixed.temp_delta", eff_lang),
+                    reason=t("refine.mixed.temp_reason", eff_lang),
                 )
             )
         return RefinementSuggestion(
             brew_id=brew_id,
             base_recipe_id=recipe.id,
-            diagnosis="Mixed sourness and bitterness/astringency points to uneven extraction or channeling rather than simple under-extraction.",
+            diagnosis=t("refine.mixed.diagnosis", eff_lang),
             confidence="high",
             primary_change=primary,
             alternative_changes=alts,
             keep_unchanged=["dose_g", "ratio", "bloom_volume_and_pause"],
-            caution="Do NOT blindly grind finer or raise overall water temperature when sourness and astringency coexist.",
+            caution=t("refine.mixed.caution", eff_lang),
         )
 
     # Case 2: Clear over-extraction / bitterness / astringency
@@ -214,8 +231,8 @@ def suggest_refinement(config: AppConfig, brew_id: str) -> RefinementSuggestion:
                 parameter="grinder.size",
                 current=grind,
                 proposed=new_grind,
-                delta_desc=f"+{new_grind - grind} steps coarser",
-                reason="Reduce surface area and contact time to eliminate dry bitterness/astringency.",
+                delta_desc=t("refine.over.grind_delta", eff_lang, delta=new_grind - grind),
+                reason=t("refine.over.grind_reason", eff_lang),
             )
             if isinstance(last_temp, int) and last_temp > spec.TEMP_MIN_C + 2:
                 alts.append(
@@ -223,8 +240,8 @@ def suggest_refinement(config: AppConfig, brew_id: str) -> RefinementSuggestion:
                         parameter=f"pours[{last_pour_idx}].temperature",
                         current=last_temp,
                         proposed=last_temp - 2,
-                        delta_desc="-2 °C on final pour",
-                        reason="Taper late-stage water temperature while preserving early aroma.",
+                        delta_desc=t("refine.over.temp_delta", eff_lang),
+                        reason=t("refine.over.temp_reason", eff_lang),
                     )
                 )
         elif isinstance(last_temp, int) and last_temp > spec.TEMP_MIN_C + 2:
@@ -232,8 +249,8 @@ def suggest_refinement(config: AppConfig, brew_id: str) -> RefinementSuggestion:
                 parameter=f"pours[{last_pour_idx}].temperature",
                 current=last_temp,
                 proposed=last_temp - 2,
-                delta_desc="-2 °C on final pour",
-                reason="Lower extraction temperature when external grind is fixed.",
+                delta_desc=t("refine.over.temp_delta", eff_lang),
+                reason=t("refine.over.temp_no_grind_reason", eff_lang),
             )
         else:
             new_ratio = max(spec.RATIO_MIN, round(recipe.ratio - 1.0, 1))
@@ -241,13 +258,13 @@ def suggest_refinement(config: AppConfig, brew_id: str) -> RefinementSuggestion:
                 parameter="ratio",
                 current=recipe.ratio,
                 proposed=new_ratio,
-                delta_desc=f"1:{recipe.ratio} -> 1:{new_ratio}",
-                reason="Shorten total water volume to avoid tail over-extraction.",
+                delta_desc=t("refine.over.ratio_delta", eff_lang, old=recipe.ratio, new=new_ratio),
+                reason=t("refine.over.ratio_reason", eff_lang),
             )
         return RefinementSuggestion(
             brew_id=brew_id,
             base_recipe_id=recipe.id,
-            diagnosis="Over-extraction or late-stage astringency.",
+            diagnosis=t("refine.over.diagnosis", eff_lang),
             confidence="high",
             primary_change=primary,
             alternative_changes=alts,
@@ -263,8 +280,8 @@ def suggest_refinement(config: AppConfig, brew_id: str) -> RefinementSuggestion:
                 parameter="grinder.size",
                 current=grind,
                 proposed=new_grind,
-                delta_desc=f"-{grind - new_grind} steps finer",
-                reason="Increase extraction yield to round out sharp acidity and lift sweetness.",
+                delta_desc=t("refine.under.grind_delta", eff_lang, delta=grind - new_grind),
+                reason=t("refine.under.grind_reason", eff_lang),
             )
             first_temp = recipe.pours[0].temperature
             if isinstance(first_temp, int) and first_temp <= spec.TEMP_MAX_C - 2:
@@ -273,8 +290,8 @@ def suggest_refinement(config: AppConfig, brew_id: str) -> RefinementSuggestion:
                         parameter="pours[0..1].temperature",
                         current=first_temp,
                         proposed=first_temp + 2,
-                        delta_desc="+2 °C on bloom & second pour",
-                        reason="Raise early thermal energy to boost sweetness without extending grind fines.",
+                        delta_desc=t("refine.under.temp_delta", eff_lang),
+                        reason=t("refine.under.temp_reason", eff_lang),
                     )
                 )
         else:
@@ -284,13 +301,13 @@ def suggest_refinement(config: AppConfig, brew_id: str) -> RefinementSuggestion:
                 parameter="pours[0].temperature",
                 current=first_temp,
                 proposed=new_temp,
-                delta_desc="+2 °C",
-                reason="Raise extraction temperature when grinder is disabled.",
+                delta_desc=t("refine.under.temp_no_grind_delta", eff_lang),
+                reason=t("refine.under.temp_no_grind_reason", eff_lang),
             )
         return RefinementSuggestion(
             brew_id=brew_id,
             base_recipe_id=recipe.id,
-            diagnosis="Under-extraction (sharp acidity or underdeveloped sweetness).",
+            diagnosis=t("refine.under.diagnosis", eff_lang),
             confidence="high",
             primary_change=primary,
             alternative_changes=alts,
@@ -304,21 +321,21 @@ def suggest_refinement(config: AppConfig, brew_id: str) -> RefinementSuggestion:
                 parameter="grinder.rpm",
                 current=rpm,
                 proposed=rpm + spec.RPM_STEP,
-                delta_desc=f"+{spec.RPM_STEP} RPM",
-                reason="Higher RPM on xBloom Studio's 48mm conical burrs tends to improve cup clarity.",
+                delta_desc=t("refine.muddy.rpm_delta", eff_lang, delta=spec.RPM_STEP),
+                reason=t("refine.muddy.rpm_reason", eff_lang),
             )
         else:
             primary = RefinementChange(
                 parameter=f"pours[{last_pour_idx}].pattern",
                 current=recipe.pours[last_pour_idx].pattern,
                 proposed="center",
-                delta_desc="calm final pour to center",
-                reason="Reduce slurry agitation to minimize fines migration.",
+                delta_desc=t("refine.muddy.pattern_delta", eff_lang),
+                reason=t("refine.muddy.pattern_reason", eff_lang),
             )
         return RefinementSuggestion(
             brew_id=brew_id,
             base_recipe_id=recipe.id,
-            diagnosis="Clarity muted by excessive agitation or fines.",
+            diagnosis=t("refine.muddy.diagnosis", eff_lang),
             confidence="medium",
             primary_change=primary,
             keep_unchanged=["dose_g", "ratio", "grinder.size"],
@@ -330,14 +347,16 @@ def suggest_refinement(config: AppConfig, brew_id: str) -> RefinementSuggestion:
         return RefinementSuggestion(
             brew_id=brew_id,
             base_recipe_id=recipe.id,
-            diagnosis="Cup tastes thin/watery with acceptable flavor balance.",
+            diagnosis=t("refine.watery.diagnosis", eff_lang),
             confidence="medium",
             primary_change=RefinementChange(
                 parameter="ratio",
                 current=recipe.ratio,
                 proposed=new_ratio,
-                delta_desc=f"tighten ratio 1:{recipe.ratio} -> 1:{new_ratio}",
-                reason="Increase beverage strength (TDS) while keeping extraction profile intact (remember to run `xbar recipe scale`).",
+                delta_desc=t(
+                    "refine.watery.ratio_delta", eff_lang, old=recipe.ratio, new=new_ratio
+                ),
+                reason=t("refine.watery.ratio_reason", eff_lang),
             ),
             keep_unchanged=["grinder.size", "temperatures"],
         )
@@ -347,30 +366,32 @@ def suggest_refinement(config: AppConfig, brew_id: str) -> RefinementSuggestion:
         return RefinementSuggestion(
             brew_id=brew_id,
             base_recipe_id=recipe.id,
-            diagnosis="Cup tastes overly concentrated/intense.",
+            diagnosis=t("refine.strong.diagnosis", eff_lang),
             confidence="medium",
             primary_change=RefinementChange(
                 parameter="ratio",
                 current=recipe.ratio,
                 proposed=new_ratio,
-                delta_desc=f"lengthen ratio 1:{recipe.ratio} -> 1:{new_ratio}",
-                reason="Open up clarity and lower TDS (run `xbar recipe scale` to re-align commit gate).",
+                delta_desc=t(
+                    "refine.strong.ratio_delta", eff_lang, old=recipe.ratio, new=new_ratio
+                ),
+                reason=t("refine.strong.ratio_reason", eff_lang),
             ),
             keep_unchanged=["grinder.size", "temperatures"],
         )
 
-    # Default: Already balanced! Suggest saving or tiny exploratory polish
+    # Default: Already balanced
     return RefinementSuggestion(
         brew_id=brew_id,
         base_recipe_id=recipe.id,
-        diagnosis="Cup is well-balanced; consider locking this recipe as your baseline for this bean.",
+        diagnosis=t("refine.balanced.diagnosis", eff_lang),
         confidence="medium",
         primary_change=RefinementChange(
             parameter="none",
             current="baseline",
             proposed="keep",
-            delta_desc="keep current recipe",
-            reason="No strong extraction defects reported; optionally test +/-10 RPM to compare clarity vs body.",
+            delta_desc=t("refine.balanced.delta", eff_lang),
+            reason=t("refine.balanced.reason", eff_lang),
         ),
         keep_unchanged=["all"],
     )

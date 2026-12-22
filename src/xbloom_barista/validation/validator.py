@@ -236,7 +236,7 @@ def validate_recipe(
         )
 
     # Check declared ratio vs pour sum before wire compilation
-    declared_ratio_byte = int(round(recipe.ratio * 10))
+    declared_ratio_byte = round(recipe.ratio * 10)
     declared_target_ml = inspector.firmware_gate_target_ml(declared_ratio_byte, recipe.dose_g)
     if recipe.total_pour_water_ml != declared_target_ml:
         errors.append(
@@ -573,7 +573,7 @@ def normalize_recipe(
         spec.WATER_PLUMBED_MAX_ML if water_source == "plumbed" else spec.WATER_TANK_HARD_MAX_ML
     )
     raw_total = sum(p.volume_ml for p in recipe.pours)
-    desired_total = min(max(len(recipe.pours), int(round(dose * recipe.ratio))), water_limit)
+    desired_total = min(max(len(recipe.pours), round(dose * recipe.ratio)), water_limit)
 
     # Search ratio_bytes in [50..250] whose float32 product is unambiguous AND
     # matches round(target/dose * 10) so xbloom-py never alters a single mL.
@@ -585,7 +585,7 @@ def normalize_recipe(
         if target > len(recipe.pours) * spec.POUR_VOLUME_MAX_ML:
             continue
         # Ensure xbloom-py's r0 lookup resolves to this exact rb without shifting target
-        r0 = int(round((target / dose) * 10))
+        r0 = round((target / dose) * 10)
         if r0 != rb:
             continue
         exact_div = 0 if (rb * dose) % 10 == 0 else 1

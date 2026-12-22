@@ -1,10 +1,10 @@
-"""`xbar` CLI — safety-first, agent-friendly command interface for xBloom Studio.
+"""`xbar` CLI — safety-first, bilingual (Chinese default / English), agent-friendly command interface for xBloom Studio.
 
 Design rules:
   - With `--json`, stdout ALWAYS emits exactly one valid JSON envelope (`schema_version: "1.0"`).
   - Every device/brew response explicitly includes `transport` and `simulated` so an AI
     agent can never confuse a simulated run with a real hardware push.
-  - `brew load` is strictly arm-only. There is NO `--start` flag and NO `brew start` in v0.1.
+  - `brew load` is strictly arm-only. There is NO `--start` flag and NO `brew start`.
 """
 
 from __future__ import annotations
@@ -21,29 +21,29 @@ import yaml
 from rich.console import Console
 from rich.table import Table
 
-from ..config import load_config
+from .. import __version__
+from ..config import AppConfig, load_config
 from ..domain.errors import ErrorCode, ExitCode, XBarError
 from ..domain.models import Recipe, TastingBalance
+from ..i18n import Language, resolve_lang, t
 from ..knowledge_base.loader import KnowledgeBase
 from ..services import brew_service, community_service, journal_service, recipe_service
 from ..storage.journal import JournalStore
 
 app = typer.Typer(
     name="xbar",
-    help="xBloom AI Barista CLI: recipe validator, BLE arm-only controller, knowledge base, and brew journal.",
+    help="xBloom Studio AI 咖啡师 CLI：手冲配方校验、蓝牙仅上膛控制、双语知识库与冲煮日志。",
     no_args_is_help=True,
 )
-device_app = typer.Typer(help="Discover and inspect xBloom Studio over BLE or simulator.")
-recipe_app = typer.Typer(help="Validate, normalize, compile, scale, and diff recipes.")
-brew_app = typer.Typer(
-    help="Plan, arm/load, and cancel brews (physical start confirmation required)."
-)
-preset_app = typer.Typer(help="Plan and sync full 3-slot (A/B/C) dial preset manifests.")
-bean_app = typer.Typer(help="Manage personal coffee bean catalog in XBAR_HOME.")
-journal_app = typer.Typer(help="Inspect brews and record tasting feedback.")
-kb_app = typer.Typer(help="Query Git-tracked xBloom Studio coffee knowledge base.")
-community_app = typer.Typer(help="Search xBloom's public community recipe hub (optional network).")
-data_app = typer.Typer(help="Initialize or reindex personal data under XBAR_HOME.")
+device_app = typer.Typer(help="发现、检查与监听 xBloom Studio 设备状态（支持 BLE / 模拟器）。")
+recipe_app = typer.Typer(help="校验、规范化对齐、编译、缩放与对比手冲配方。")
+brew_app = typer.Typer(help="规划、仅上膛推送与取消冲煮（机身物理确认启动，永不自动出水）。")
+preset_app = typer.Typer(help="规划与同步 A/B/C 三槽全量机身预设清单。")
+bean_app = typer.Typer(help="管理位于 XBAR_HOME 的个人咖啡豆档案。")
+journal_app = typer.Typer(help="查看冲煮历史与记录品鉴反馈。")
+kb_app = typer.Typer(help="查询项目内置的双语 xBloom Studio 咖啡知识库与精选冲煮方案。")
+community_app = typer.Typer(help="检索 xBloom 公开社区配方库（可选联网）。")
+data_app = typer.Typer(help="初始化或重建 XBAR_HOME 本地数据索引。")
 
 app.add_typer(device_app, name="device")
 app.add_typer(recipe_app, name="recipe")
@@ -57,6 +57,37 @@ app.add_typer(data_app, name="data")
 
 console = Console(stderr=False)
 err_console = Console(stderr=True)
+_GLOBAL_LANG: str | None = None
+
+
+def _version_callback(value: bool) -> None:
+    if value:
+        typer.echo(f"xbar {__version__}")
+        raise typer.Exit()
+
+
+@app.callback()
+def main_callback(
+    lang: str | None = typer.Option(
+        None,
+        "--lang",
+        help="界面输出语言 / Output language: zh (默认) | en",
+    ),
+    version: bool = typer.Option(
+        False,
+        "--version",
+        "-V",
+        callback=_version_callback,
+        is_eager=True,
+        help="显示版本号并退出 / Show version and exit.",
+    ),
+) -> None:
+    global _GLOBAL_LANG
+    _GLOBAL_LANG = lang
+
+
+def _eff_lang(cfg: AppConfig, cmd_lang: str | None = None) -> Language:
+    return resolve_lang(cmd_lang or _GLOBAL_LANG, cfg.language)
 
 
 def _emit(
@@ -131,36 +162,46 @@ def _handle_error(
 # ---------------------------------------------------------------------------
 @app.command("doctor")
 def cmd_doctor(
-    as_json: bool = typer.Option(False, "--json", help="Emit structured JSON envelope."),
+    lang: str | None = typer.Option(None, "--lang", help="输出语言: zh | en"),
+    as_json: bool = typer.Option(False, "--json", help="输出结构化 JSON 信封。"),
 ) -> None:
     cfg = load_config()
-    info = brew_service.run_doctor(cfg)
-    summary = (
-        f"[bold]xbar doctor[/bold]\n"
-        f"  Python: {info['python_version']}\n"
-        f"  Home:   {info['home_dir']} (writable={info['home_writable']})\n"
-        f"  Default transport: [cyan]{info['default_transport']}[/cyan] | Water source: {info['water_source']}\n"
-        f"  Extras: bleak={info['extras']['bleak']}, aiohttp={info['extras']['aiohttp']}, mcp={info['extras']['mcp']}\n"
-        f"  Unverified hardware capabilities: {info['unverified_hardware_count']}"
+    eff_lang = _eff_lang(cfg, lang)
+    info = brew_service.run_doctor(cfg, lang=eff_lang)
+    summary = t(
+        "doctor.summary",
+        eff_lang,
+        python_version=info["python_version"],
+        home_dir=info["home_dir"],
+        home_writable=info["home_writable"],
+        default_transport=info["default_transport"],
+        water_source=info["water_source"],
+        language=info["language"],
+        bleak=info["extras"]["bleak"],
+        aiohttp=info["extras"]["aiohttp"],
+        mcp=info["extras"]["mcp"],
+        unverified_hardware_count=info["unverified_hardware_count"],
     )
     _emit(command="doctor", ok=True, as_json=as_json, data=info, human_summary=summary)
 
 
 @app.command("context")
 def cmd_context(
-    bean: str | None = typer.Option(
-        None, "--bean", help="Bean ID to assemble history & recommendations for."
-    ),
-    iced: bool = typer.Option(False, "--iced", help="Prefer iced pour-over archetypes."),
-    include_simulated: bool = typer.Option(
-        False, "--include-simulated", help="Include simulated brews."
-    ),
-    as_json: bool = typer.Option(False, "--json", help="Emit structured JSON envelope."),
+    bean: str | None = typer.Option(None, "--bean", help="指定豆子 ID 以聚合历史与推荐配方。"),
+    iced: bool = typer.Option(False, "--iced", help="优先推荐冰手冲原型与方案。"),
+    include_simulated: bool = typer.Option(False, "--include-simulated", help="包含模拟冲煮记录。"),
+    lang: str | None = typer.Option(None, "--lang", help="输出语言: zh | en"),
+    as_json: bool = typer.Option(False, "--json", help="输出结构化 JSON 信封。"),
 ) -> None:
     cfg = load_config()
+    eff_lang = _eff_lang(cfg, lang)
     try:
         ctx = journal_service.build_agent_context(
-            cfg, bean_id=bean, iced=iced, include_simulated=include_simulated
+            cfg,
+            bean_id=bean,
+            iced=iced,
+            include_simulated=include_simulated,
+            lang=eff_lang,
         )
         _emit(command="context", ok=True, as_json=as_json, data=ctx)
     except Exception as exc:
@@ -169,20 +210,28 @@ def cmd_context(
 
 @app.command("refine")
 def cmd_refine(
-    brew_id: str = typer.Argument(..., help="Brew ID with recorded tasting feedback."),
-    as_json: bool = typer.Option(False, "--json", help="Emit structured JSON envelope."),
+    brew_id: str = typer.Argument(..., help="已记录品鉴反馈的冲煮 ID。"),
+    lang: str | None = typer.Option(None, "--lang", help="输出语言: zh | en"),
+    as_json: bool = typer.Option(False, "--json", help="输出结构化 JSON 信封。"),
 ) -> None:
     cfg = load_config()
+    eff_lang = _eff_lang(cfg, lang)
     try:
-        suggestion = journal_service.suggest_refinement(cfg, brew_id)
+        suggestion = journal_service.suggest_refinement(cfg, brew_id, lang=eff_lang)
         data = suggestion.model_dump(mode="json")
-        summary = (
-            f"[bold]Refinement for {brew_id}[/bold]\n"
-            f"  Diagnosis: {suggestion.diagnosis}\n"
-            f"  Primary:   [green]{suggestion.primary_change.parameter}[/green] "
-            f"({suggestion.primary_change.current} -> {suggestion.primary_change.proposed}, {suggestion.primary_change.delta_desc})\n"
-            f"  Reason:    {suggestion.primary_change.reason}"
+        summary = t(
+            "refine.summary",
+            eff_lang,
+            brew_id=brew_id,
+            diagnosis=suggestion.diagnosis,
+            parameter=suggestion.primary_change.parameter,
+            current=suggestion.primary_change.current,
+            proposed=suggestion.primary_change.proposed,
+            delta_desc=suggestion.primary_change.delta_desc,
+            reason=suggestion.primary_change.reason,
         )
+        if suggestion.caution:
+            summary += t("refine.caution_line", eff_lang, caution=suggestion.caution)
         _emit(command="refine", ok=True, as_json=as_json, data=data, human_summary=summary)
     except Exception as exc:
         _handle_error("refine", exc, as_json=as_json)
@@ -193,9 +242,9 @@ def cmd_refine(
 # ---------------------------------------------------------------------------
 @device_app.command("scan")
 def cmd_device_scan(
-    transport: str | None = typer.Option(None, "--transport", help="sim | ble | replay"),
-    timeout: float = typer.Option(5.0, "--timeout", help="BLE scan duration in seconds."),
-    scenario: str | None = typer.Option(None, "--scenario", help="Simulator scenario."),
+    transport: str | None = typer.Option(None, "--transport", help="传输层: sim | ble | replay"),
+    timeout: float = typer.Option(5.0, "--timeout", help="BLE 扫描超时（秒）。"),
+    scenario: str | None = typer.Option(None, "--scenario", help="模拟器故障/状态场景。"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
     cfg = load_config()
@@ -219,14 +268,14 @@ def cmd_device_scan(
 
 @device_app.command("info")
 def cmd_device_info(
-    transport: str | None = typer.Option(None, "--transport", help="sim | ble | replay"),
-    address: str | None = typer.Option(None, "--address", help="BLE address/UUID."),
-    scenario: str | None = typer.Option(None, "--scenario", help="Simulator scenario."),
+    transport: str | None = typer.Option(None, "--transport", help="传输层: sim | ble | replay"),
+    address: str | None = typer.Option(None, "--address", help="BLE 设备地址/UUID。"),
+    scenario: str | None = typer.Option(None, "--scenario", help="模拟器场景。"),
     replay_trace: Path | None = typer.Option(
-        None, "--replay-trace", help="JSONL trace for replay transport."
+        None, "--replay-trace", help="用于 replay 传输层的 JSONL 轨迹文件。"
     ),
     record_trace: Path | None = typer.Option(
-        None, "--record-trace", help="Record BLE tx/rx to JSONL."
+        None, "--record-trace", help="将 BLE 收发帧记录到 JSONL 文件。"
     ),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
@@ -271,16 +320,59 @@ def cmd_device_status(
     )
 
 
+@device_app.command("watch")
+def cmd_device_watch(
+    duration: float = typer.Option(15.0, "--duration", help="只读监听实时遥测的时长（秒）。"),
+    transport: str | None = typer.Option(None, "--transport", help="传输层: sim | ble | replay"),
+    address: str | None = typer.Option(None, "--address", help="BLE 设备地址/UUID。"),
+    scenario: str | None = typer.Option(None, "--scenario", help="模拟器场景。"),
+    replay_trace: Path | None = typer.Option(
+        None, "--replay-trace", help="用于 replay 传输层的 JSONL 轨迹文件。"
+    ),
+    record_trace: Path | None = typer.Option(
+        None, "--record-trace", help="将 BLE 实时收发帧保存到 JSONL 文件（供 H2 验收与离线回归）。"
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    cfg = load_config()
+    try:
+        kind, simulated, result = asyncio.run(
+            brew_service.watch_device_events(
+                cfg,
+                duration_s=duration,
+                cli_transport=transport,
+                address=address,
+                scenario=scenario,
+                replay_trace=replay_trace,
+                record_trace=record_trace,
+            )
+        )
+        _emit(
+            command="device.watch",
+            ok=True,
+            as_json=as_json,
+            transport=kind,
+            simulated=simulated,
+            data=result,
+        )
+    except Exception as exc:
+        _handle_error("device.watch", exc, as_json=as_json, transport=transport)
+
+
 # ---------------------------------------------------------------------------
 # recipe
 # ---------------------------------------------------------------------------
 @recipe_app.command("validate")
 def cmd_recipe_validate(
-    source: str = typer.Argument(..., help="Recipe YAML/JSON file path or '-' for stdin."),
-    water_source: str | None = typer.Option(None, "--water-source", help="tank | plumbed"),
+    source: str = typer.Argument(..., help="配方 YAML/JSON 文件路径，或 '-' 从 stdin 读取。"),
+    water_source: str | None = typer.Option(
+        None, "--water-source", help="水源模式: tank | plumbed"
+    ),
+    lang: str | None = typer.Option(None, "--lang", help="输出语言: zh | en"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
     cfg = load_config()
+    eff_lang = _eff_lang(cfg, lang)
     ws = (water_source or cfg.water_source).lower()
     try:
         raw = recipe_service.read_recipe_raw(source)
@@ -292,7 +384,7 @@ def cmd_recipe_validate(
                 as_json=as_json,
                 data={
                     "recipe_id": recipe.id,
-                    "name": recipe.name,
+                    "name": recipe.localized_name(eff_lang),
                     "dose_g": recipe.dose_g,
                     "ratio": recipe.ratio,
                     "total_water_ml": recipe.total_pour_water_ml,
@@ -303,10 +395,15 @@ def cmd_recipe_validate(
                     "expected_gate_ml": report.expected_gate_ml,
                 },
                 warnings=[w.model_dump(mode="json") for w in report.warnings],
-                human_summary=(
-                    f"[green]VALID[/green] {recipe.id} ({recipe.name}) | "
-                    f"{recipe.dose_g}g 1:{recipe.ratio} ({recipe.total_pour_water_ml}mL) | "
-                    f"commit_gate=PASSED (ratio_byte={report.ratio_byte})"
+                human_summary=t(
+                    "recipe.validate.summary",
+                    eff_lang,
+                    recipe_id=recipe.id,
+                    name=recipe.localized_name(eff_lang),
+                    dose_g=recipe.dose_g,
+                    ratio=recipe.ratio,
+                    total_water_ml=recipe.total_pour_water_ml,
+                    ratio_byte=report.ratio_byte,
                 ),
             )
         else:
@@ -324,20 +421,22 @@ def cmd_recipe_validate(
 
 @recipe_app.command("normalize")
 def cmd_recipe_normalize(
-    source: str = typer.Argument(..., help="Recipe YAML/JSON file path or '-' for stdin."),
-    output: Path | None = typer.Option(
-        None, "-o", "--output", help="Write normalized YAML to file."
-    ),
+    source: str = typer.Argument(..., help="配方 YAML/JSON 文件路径，或 '-' 从 stdin 读取。"),
+    output: Path | None = typer.Option(None, "-o", "--output", help="将对齐后的 YAML 写入文件。"),
     water_source: str | None = typer.Option(None, "--water-source"),
+    lang: str | None = typer.Option(None, "--lang", help="输出语言: zh | en"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
     cfg = load_config()
+    eff_lang = _eff_lang(cfg, lang)
     ws = (water_source or cfg.water_source).lower()
     try:
         raw = recipe_service.read_recipe_raw(source)
         normalized, adjustments, report = recipe_service.normalize_from_raw(raw, water_source=ws)  # type: ignore[arg-type]
         yaml_text = yaml.safe_dump(
-            normalized.model_dump(mode="json"), sort_keys=False, allow_unicode=True
+            normalized.model_dump(mode="json", exclude_defaults=False),
+            sort_keys=False,
+            allow_unicode=True,
         )
         if output is not None:
             output.parent.mkdir(parents=True, exist_ok=True)
@@ -352,7 +451,12 @@ def cmd_recipe_normalize(
                 "commit_gate_passed": report.commit_gate_passed,
                 "output_path": str(output) if output else None,
             },
-            human_summary=f"[green]NORMALIZED[/green] adjustments={adjustments or ['none']}\n\n{yaml_text}",
+            human_summary=t(
+                "recipe.normalize.summary",
+                eff_lang,
+                adjustments=adjustments or ["none"],
+                yaml_text=yaml_text,
+            ),
         )
     except Exception as exc:
         _handle_error("recipe.normalize", exc, as_json=as_json)
@@ -360,7 +464,7 @@ def cmd_recipe_normalize(
 
 @recipe_app.command("compile")
 def cmd_recipe_compile(
-    source: str = typer.Argument(..., help="Recipe YAML/JSON file path or '-' for stdin."),
+    source: str = typer.Argument(..., help="配方 YAML/JSON 文件路径，或 '-' 从 stdin 读取。"),
     show_packets: bool = typer.Option(True, "--show-packets/--no-packets"),
     water_source: str | None = typer.Option(None, "--water-source"),
     as_json: bool = typer.Option(False, "--json"),
@@ -394,9 +498,9 @@ def cmd_recipe_compile(
 
 @recipe_app.command("scale")
 def cmd_recipe_scale(
-    source: str = typer.Argument(..., help="Recipe YAML/JSON file path or '-' for stdin."),
-    dose: int | None = typer.Option(None, "--dose", help="New integer dose in grams."),
-    ratio: float | None = typer.Option(None, "--ratio", help="New brew ratio denominator."),
+    source: str = typer.Argument(..., help="配方 YAML/JSON 文件路径，或 '-' 从 stdin 读取。"),
+    dose: int | None = typer.Option(None, "--dose", help="新的整数粉量（克）。"),
+    ratio: float | None = typer.Option(None, "--ratio", help="新的粉水比分母（如 15.0）。"),
     output: Path | None = typer.Option(None, "-o", "--output"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
@@ -439,15 +543,15 @@ def cmd_recipe_diff(
 
 @recipe_app.command("schema")
 def cmd_recipe_schema() -> None:
-    sys.stdout.write(json.dumps(Recipe.model_json_schema(), indent=2) + "\n")
+    sys.stdout.write(json.dumps(Recipe.model_json_schema(), ensure_ascii=False, indent=2) + "\n")
 
 
 # ---------------------------------------------------------------------------
-# brew (arm-only! NO start command in v0.1)
+# brew (arm-only! NO start command)
 # ---------------------------------------------------------------------------
 @brew_app.command("plan")
 def cmd_brew_plan(
-    source: str = typer.Argument(..., help="Recipe YAML/JSON file path or '-' for stdin."),
+    source: str = typer.Argument(..., help="配方 YAML/JSON 文件路径，或 '-' 从 stdin 读取。"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
     cmd_recipe_compile(source=source, show_packets=True, water_source=None, as_json=as_json)
@@ -455,26 +559,26 @@ def cmd_brew_plan(
 
 @brew_app.command("load")
 def cmd_brew_load(
-    source: str = typer.Argument(..., help="Recipe YAML/JSON file path or '-' for stdin."),
-    transport: str | None = typer.Option(None, "--transport", help="sim | ble | replay"),
+    source: str = typer.Argument(..., help="配方 YAML/JSON 文件路径，或 '-' 从 stdin 读取。"),
+    transport: str | None = typer.Option(None, "--transport", help="传输层: sim | ble | replay"),
     address: str | None = typer.Option(None, "--address"),
     auto_switch_pro: bool = typer.Option(
-        False, "--auto-switch-pro", help="Switch from Auto to Pro mode if needed."
+        False, "--auto-switch-pro", help="如处于 Auto 模式则自动切换为 Pro 模式。"
     ),
-    watch: float = typer.Option(
-        0.0, "--watch", help="Keep connection open for N seconds to record live telemetry."
-    ),
-    scenario: str | None = typer.Option(None, "--scenario", help="Simulator fault/state scenario."),
+    watch: float = typer.Option(0.0, "--watch", help="上膛后继续保持连接监听 N 秒并记录实时遥测。"),
+    scenario: str | None = typer.Option(None, "--scenario", help="模拟器故障/状态场景。"),
     replay_trace: Path | None = typer.Option(None, "--replay-trace"),
     record_trace: Path | None = typer.Option(
-        None, "--record-trace", help="Save tx/rx BLE frames to JSONL."
+        None, "--record-trace", help="将 BLE 收发帧保存到 JSONL 文件。"
     ),
     no_journal: bool = typer.Option(
-        False, "--no-journal", help="Do not write a brew record to XBAR_HOME."
+        False, "--no-journal", help="不向 XBAR_HOME 写入本次冲煮日志。"
     ),
+    lang: str | None = typer.Option(None, "--lang", help="输出语言: zh | en"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
     cfg = load_config()
+    eff_lang = _eff_lang(cfg, lang)
     try:
         raw = recipe_service.read_recipe_raw(source)
         kind, simulated, result = asyncio.run(
@@ -489,14 +593,19 @@ def cmd_brew_load(
                 replay_trace=replay_trace,
                 record_trace=record_trace,
                 save_journal=not no_journal,
+                lang=eff_lang,
             )
         )
-        tag = "[yellow]SIMULATED[/yellow]" if simulated else "[green]LIVE BLE[/green]"
-        summary = (
-            f"{tag} ARMED `{result['recipe_id']}` | "
-            f"{result['dose_g']}g / {result['water_ml']}mL | "
-            f"grind={result['grind_size']} (readback={result['readback_grind']}) | "
-            f"start_sent=False -> Confirm physically on xBloom Studio."
+        tag = t("brew.load.tag_sim" if simulated else "brew.load.tag_ble", eff_lang)
+        summary = t(
+            "brew.load.summary",
+            eff_lang,
+            tag=tag,
+            recipe_id=result["recipe_id"],
+            dose_g=result["dose_g"],
+            water_ml=result["water_ml"],
+            grind_size=result["grind_size"],
+            readback_grind=result["readback_grind"],
         )
         _emit(
             command="brew.load",
@@ -542,12 +651,14 @@ def cmd_brew_cancel(
 # ---------------------------------------------------------------------------
 @preset_app.command("plan")
 def cmd_preset_plan(
-    manifest: Path = typer.Argument(..., help="Path to 3-slot (A/B/C) YAML manifest."),
+    manifest: Path = typer.Argument(..., help="A/B/C 三槽预设清单 YAML 路径。"),
+    lang: str | None = typer.Option(None, "--lang", help="输出语言: zh | en"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
     cfg = load_config()
+    eff_lang = _eff_lang(cfg, lang)
     try:
-        data = brew_service.plan_preset_sync(cfg, manifest)
+        data = brew_service.plan_preset_sync(cfg, manifest, lang=eff_lang)
         _emit(command="preset.plan", ok=True, as_json=as_json, data=data)
     except Exception as exc:
         _handle_error("preset.plan", exc, as_json=as_json)
@@ -555,9 +666,9 @@ def cmd_preset_plan(
 
 @preset_app.command("sync")
 def cmd_preset_sync(
-    manifest: Path = typer.Argument(..., help="Path to 3-slot (A/B/C) YAML manifest."),
+    manifest: Path = typer.Argument(..., help="A/B/C 三槽预设清单 YAML 路径。"),
     confirm: str | None = typer.Option(
-        None, "--confirm", help="Required plan_hash from `xbar preset plan`."
+        None, "--confirm", help="必须提供 `xbar preset plan` 计算出的 plan_hash。"
     ),
     transport: str | None = typer.Option(None, "--transport"),
     address: str | None = typer.Option(None, "--address"),
@@ -591,8 +702,12 @@ def cmd_preset_sync(
 
 
 @preset_app.command("list")
-def cmd_preset_list(as_json: bool = typer.Option(False, "--json")) -> None:
+def cmd_preset_list(
+    lang: str | None = typer.Option(None, "--lang", help="输出语言: zh | en"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
     cfg = load_config()
+    eff_lang = _eff_lang(cfg, lang)
     snap = JournalStore(cfg).load_preset_snapshot()
     _emit(
         command="preset.list",
@@ -600,7 +715,7 @@ def cmd_preset_list(as_json: bool = typer.Option(False, "--json")) -> None:
         as_json=as_json,
         data={
             "last_synced_snapshot": snap,
-            "note": "Reflects last confirmed local sync; xBloom Studio does not provide reliable slot readback.",
+            "note": t("preset.list.note", eff_lang),
         },
     )
 
@@ -610,7 +725,7 @@ def cmd_preset_list(as_json: bool = typer.Option(False, "--json")) -> None:
 # ---------------------------------------------------------------------------
 @bean_app.command("add")
 def cmd_bean_add(
-    source: str = typer.Argument(..., help="Bean YAML/JSON file path or '-' for stdin."),
+    source: str = typer.Argument(..., help="豆子 YAML/JSON 文件路径，或 '-' 从 stdin 读取。"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
     cfg = load_config()
@@ -623,17 +738,23 @@ def cmd_bean_add(
 
 
 @bean_app.command("list")
-def cmd_bean_list(as_json: bool = typer.Option(False, "--json")) -> None:
+def cmd_bean_list(
+    lang: str | None = typer.Option(None, "--lang", help="输出语言: zh | en"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
     cfg = load_config()
+    eff_lang = _eff_lang(cfg, lang)
     beans = JournalStore(cfg).list_beans()
     if not as_json:
-        table = Table(title="Coffee Beans")
-        table.add_column("ID")
-        table.add_column("Name")
-        table.add_column("Roaster")
-        table.add_column("Process")
-        table.add_column("Roast")
-        table.add_column("Days Off Roast")
+        title = "咖啡豆档案" if eff_lang == "zh" else "Coffee Beans"
+        cols = (
+            ("ID", "名称", "烘焙商", "处理法", "烘焙度", "养豆天数")
+            if eff_lang == "zh"
+            else ("ID", "Name", "Roaster", "Process", "Roast", "Days Off Roast")
+        )
+        table = Table(title=title)
+        for col in cols:
+            table.add_column(col)
         for b in beans:
             d = b.days_off_roast()
             table.add_row(
@@ -701,14 +822,14 @@ def cmd_journal_show(
 @journal_app.command("feedback")
 def cmd_journal_feedback(
     brew_id: str = typer.Argument(...),
-    notes: str = typer.Option(..., "--notes", help="Free-text tasting feedback."),
+    notes: str = typer.Option(..., "--notes", help="自然语言品鉴原话。"),
     overall: int | None = typer.Option(None, "--overall", min=1, max=5),
     acidity: int = typer.Option(0, "--acidity", min=-2, max=2),
     sweetness: int = typer.Option(0, "--sweetness", min=-2, max=2),
     bitterness: int = typer.Option(0, "--bitterness", min=-2, max=2),
     body: int = typer.Option(0, "--body", min=-2, max=2),
     defect: list[str] = typer.Option(
-        [], "--defect", help="Repeatable defect tag (e.g. sour, bitter, astringent)."
+        [], "--defect", help="可重复的缺陷标签（如 sour, bitter, astringent）。"
     ),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
@@ -736,31 +857,151 @@ def cmd_journal_feedback(
 # ---------------------------------------------------------------------------
 # kb & community & data
 # ---------------------------------------------------------------------------
+def _print_recipe_table(recipes: list[Recipe], *, title: str, lang: Language) -> None:
+    cols = (
+        ("ID", "方案名称", "滤杯", "粉/水", "研磨/转速", "标签")
+        if lang == "zh"
+        else ("ID", "Name", "Dripper", "Dose/Water", "Grind/RPM", "Tags")
+    )
+    table = Table(title=title)
+    for col in cols:
+        table.add_column(col)
+    for r in recipes:
+        grind_str = (
+            f"{r.grinder.size} / {r.grinder.rpm}RPM"
+            if r.grinder.enabled
+            else ("免研磨" if lang == "zh" else "no-grind")
+        )
+        table.add_row(
+            r.id,
+            r.localized_name(lang),
+            r.dripper,
+            f"{r.dose_g}g / {r.total_pour_water_ml}mL (1:{r.ratio})",
+            grind_str,
+            ", ".join(r.tags[:4]) if r.tags else "-",
+        )
+    console.print(table)
+
+
+@kb_app.command("list")
+def cmd_kb_list(
+    category: str | None = typer.Option(
+        None,
+        "--category",
+        help="按分类筛选: devices | drippers | extraction | archetypes | recipes",
+    ),
+    lang: str | None = typer.Option(None, "--lang", help="输出语言: zh | en"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    cfg = load_config()
+    eff_lang = _eff_lang(cfg, lang)
+    entries = KnowledgeBase().list_entries(lang=eff_lang, category=category)
+    payload = [
+        {
+            "id": e.id,
+            "category": e.category,
+            "title": e.title,
+            "summary": e.summary,
+            "lang": e.lang,
+        }
+        for e in entries
+    ]
+    if not as_json:
+        title = "xBloom 咖啡知识库目录" if eff_lang == "zh" else "xBloom Knowledge Base"
+        cols = ("ID", "分类", "标题") if eff_lang == "zh" else ("ID", "Category", "Title")
+        table = Table(title=title)
+        for col in cols:
+            table.add_column(col)
+        for e in entries:
+            table.add_row(e.id, e.category, e.title)
+        console.print(table)
+        return
+    _emit(command="kb.list", ok=True, as_json=True, data={"lang": eff_lang, "entries": payload})
+
+
 @kb_app.command("search")
 def cmd_kb_search(
-    query: str = typer.Argument(...), as_json: bool = typer.Option(False, "--json")
+    query: str = typer.Argument(...),
+    category: str | None = typer.Option(None, "--category"),
+    lang: str | None = typer.Option(None, "--lang", help="输出语言: zh | en"),
+    as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    hits = KnowledgeBase().search(query)
-    _emit(command="kb.search", ok=True, as_json=as_json, data={"hits": hits})
+    cfg = load_config()
+    eff_lang = _eff_lang(cfg, lang)
+    hits = KnowledgeBase().search(query, lang=eff_lang, category=category)
+    _emit(command="kb.search", ok=True, as_json=as_json, data={"lang": eff_lang, "hits": hits})
 
 
 @kb_app.command("archetypes")
-def cmd_kb_archetypes(as_json: bool = typer.Option(False, "--json")) -> None:
+def cmd_kb_archetypes(
+    lang: str | None = typer.Option(None, "--lang", help="输出语言: zh | en"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    cfg = load_config()
+    eff_lang = _eff_lang(cfg, lang)
     archetypes = KnowledgeBase().list_archetypes()
+    if not as_json:
+        _print_recipe_table(
+            archetypes,
+            title="通用手冲原型配方 (Archetypes)" if eff_lang == "zh" else "Starter Archetypes",
+            lang=eff_lang,
+        )
+        return
     _emit(
         command="kb.archetypes",
         ok=True,
-        as_json=as_json,
-        data={"archetypes": [r.model_dump(mode="json") for r in archetypes]},
+        as_json=True,
+        data={
+            "lang": eff_lang,
+            "archetypes": [
+                {**r.model_dump(mode="json"), "display_name": r.localized_name(eff_lang)}
+                for r in archetypes
+            ],
+        },
+    )
+
+
+@kb_app.command("recipes")
+def cmd_kb_recipes(
+    lang: str | None = typer.Option(None, "--lang", help="输出语言: zh | en"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    cfg = load_config()
+    eff_lang = _eff_lang(cfg, lang)
+    recipes = KnowledgeBase().list_recipes()
+    if not as_json:
+        _print_recipe_table(
+            recipes,
+            title="精选冲煮方案库 (Curated Recipes)"
+            if eff_lang == "zh"
+            else "Curated Brew Recipes",
+            lang=eff_lang,
+        )
+        return
+    _emit(
+        command="kb.recipes",
+        ok=True,
+        as_json=True,
+        data={
+            "lang": eff_lang,
+            "recipes": [
+                {**r.model_dump(mode="json"), "display_name": r.localized_name(eff_lang)}
+                for r in recipes
+            ],
+        },
     )
 
 
 @kb_app.command("show")
 def cmd_kb_show(
-    entry_id: str = typer.Argument(...), as_json: bool = typer.Option(False, "--json")
+    entry_id: str = typer.Argument(...),
+    lang: str | None = typer.Option(None, "--lang", help="输出语言: zh | en"),
+    as_json: bool = typer.Option(False, "--json"),
 ) -> None:
+    cfg = load_config()
+    eff_lang = _eff_lang(cfg, lang)
     try:
-        entry = KnowledgeBase().show(entry_id)
+        entry = KnowledgeBase().show(entry_id, lang=eff_lang)
         _emit(
             command="kb.show", ok=True, as_json=as_json, data=entry, human_summary=entry["content"]
         )

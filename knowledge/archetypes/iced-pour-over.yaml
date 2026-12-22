@@ -1,6 +1,6 @@
 schema_version: 1
 id: archetype-iced-pour-over
-name: 冰手冲 · 高香清爽型 (Iced Flash Brew Over 100g Ice)
+name: 冰手冲 · 高香清爽型（配 100g 冰）
 device: xbloom-studio
 dripper: omni
 dose_g: 15
@@ -35,8 +35,23 @@ pours:
     pause_s: 0
     agitate_before: false
     agitate_after: false
+tags:
+  - iced
+  - flash-brew
+  - light
+  - omni
+  - refreshing
 provenance:
   source: archetype
-  target_profile: "Crisp, aromatic flash-chilled iced pour-over with balanced ~1:16.7 total dilution after ice melt"
-  rationale: "Place 100 g solid ice in the server before brewing 150 mL hot concentrate; finer grind (48) and 20 s inter-pour pause keep extraction yield up with less brewing water."
-notes: "Requires ~100 g ice pre-loaded in the carafe (total liquid ~250 mL)."
+  author: xbloom-barista
+  method: flash-iced-1-to-10
+  verified_on_hardware: false
+  target_profile: 急冷锁香、果酸清脆立体、融冰后总液比约 1:16.7 的清爽冰手冲
+  rationale: 冲煮前在分享壶预先放入 100 g 实心冰块，热水仅注 150 mL 浓缩萃取；通过 48 格偏细研磨与 20 s 段间停顿补偿水量减少带来的萃取率下降。
+notes: 物理准备提醒：冲煮前务必先在承接杯/分享壶内放入约 100 g 冰块（总液量约 250 mL）。
+i18n:
+  en:
+    name: Iced Flash Pour-Over (Over 100g Ice)
+    target_profile: Crisp, aromatic flash-chilled iced pour-over with balanced ~1:16.7 total dilution after ice melt
+    rationale: Place 100 g solid ice in the server before brewing 150 mL hot concentrate; finer grind (48) and 20 s inter-pour pause keep extraction yield up with less brewing water.
+    notes: Requires ~100 g ice pre-loaded in the carafe (total liquid ~250 mL).

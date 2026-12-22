@@ -162,7 +162,7 @@ def test_hypothesis_normalized_recipes_always_satisfy_float32_commit_gate(
     rpm: int,
 ) -> None:
     ratio = ratio_half / 2.0
-    approx_total = int(round(dose * ratio))
+    approx_total = round(dose * ratio)
     if approx_total > 480:
         return
     base = max(1, approx_total // pour_count)

@@ -23,6 +23,7 @@ from ..domain.models import (
     SlotManifest,
     SlotName,
 )
+from ..i18n import Language, resolve_lang, t
 from ..protocol import inspector, xbloom_adapter
 from ..storage.journal import JournalStore, generate_ulid
 from ..transport.base import Transport
@@ -33,8 +34,9 @@ from ..validation.validator import compile_recipe, parse_recipe_text
 from .recipe_service import compile_from_raw
 
 
-def run_doctor(config: AppConfig) -> dict[str, Any]:
+def run_doctor(config: AppConfig, *, lang: Language | None = None) -> dict[str, Any]:
     """Inspect runtime health, optional extras, storage permissions, and hardware verification flags."""
+    eff_lang = resolve_lang(lang, config.language)
     bleak_installed = importlib.util.find_spec("bleak") is not None
     aiohttp_installed = importlib.util.find_spec("aiohttp") is not None
     mcp_installed = importlib.util.find_spec("mcp") is not None
@@ -63,6 +65,7 @@ def run_doctor(config: AppConfig) -> dict[str, Any]:
         "config_file_exists": config.config_file.is_file(),
         "default_transport": config.default_transport,
         "water_source": config.water_source,
+        "language": eff_lang,
         "allow_remote_start": config.allow_remote_start,
         "extras": {
             "bleak": bleak_installed,
@@ -72,8 +75,8 @@ def run_doctor(config: AppConfig) -> dict[str, Any]:
         "hardware_capabilities": spec.HARDWARE_CAPABILITIES,
         "unverified_hardware_count": len(unverified),
         "notes": [
-            "Default transport is 'sim' until configured to 'ble' on the home Mac.",
-            "Remote software brew start is disabled in v0.1; confirm physically on the machine.",
+            t("doctor.note_default_sim", eff_lang),
+            t("doctor.note_no_remote_start", eff_lang),
         ],
     }
 
@@ -172,6 +175,51 @@ async def get_device_info(
             await session.close()
 
 
+async def watch_device_events(
+    config: AppConfig,
+    *,
+    duration_s: float = 15.0,
+    cli_transport: str | None = None,
+    address: str | None = None,
+    scenario: str | None = None,
+    replay_trace: Path | None = None,
+    record_trace: Path | None = None,
+) -> tuple[TransportKind, bool, dict[str, Any]]:
+    """Connect, perform read-only 8100 handshake, and collect live telemetry notifications."""
+    kind = resolve_transport_name(cli_transport, config)
+    transport = make_transport(kind, scenario=scenario, replay_trace=replay_trace)
+    recorder = TraceRecorder(record_trace) if record_trace else None
+    events: list[dict[str, Any]] = []
+    with device_mutex(config.lock_file):
+        session = DeviceSession(
+            transport,
+            command_timeout_s=config.command_timeout_s,
+            trace_recorder=recorder,
+        )
+        try:
+            dev = await session.connect_and_handshake(address=address or config.device_address)
+            async for ev in session.watch_events(duration_s=duration_s):
+                events.append(ev)
+            st = session.state
+            return (
+                kind,
+                transport.simulated,
+                {
+                    "device": {"name": dev.name, "address": dev.address, "rssi": dev.rssi},
+                    "duration_s": duration_s,
+                    "mode": st.mode,
+                    "firmware_version": st.fw_version,
+                    "water_enough": st.water_enough,
+                    "grind_size_current": st.grind_size_current,
+                    "event_count": len(events),
+                    "events": events,
+                    "trace_path": str(record_trace) if record_trace else None,
+                },
+            )
+        finally:
+            await session.close()
+
+
 async def load_recipe_to_device(
     config: AppConfig,
     raw_recipe: dict[str, Any],
@@ -184,11 +232,13 @@ async def load_recipe_to_device(
     replay_trace: Path | None = None,
     record_trace: Path | None = None,
     save_journal: bool = True,
+    lang: Language | None = None,
 ) -> tuple[TransportKind, bool, dict[str, Any]]:
     """Validate, compile, and load an arm-only recipe onto xBloom Studio.
 
     Guarantees CMD_EXECUTE (8002) is NEVER sent.
     """
+    eff_lang = resolve_lang(lang, config.language)
     kind = resolve_transport_name(cli_transport, config)
     recipe, compiled, plan = compile_from_raw(raw_recipe, water_source=config.water_source)
     assert not plan.contains_start_opcode
@@ -286,7 +336,7 @@ async def load_recipe_to_device(
             "start_command_sent": False,
             "brew_started": False,
             "telemetry_event_count": len(telemetry_events),
-            "next_step": "Confirm physically on xBloom Studio to start brewing.",
+            "next_step": t("brew.load.next_step", eff_lang),
         },
     )
 
@@ -314,6 +364,7 @@ def _load_manifest_and_recipes(
     manifest_path: Path,
     *,
     water_source: str,
+    lang: Language = "zh",
 ) -> tuple[SlotManifest, dict[SlotName, Recipe], CommandPlan]:
     if not manifest_path.is_file():
         raise XBarError(
@@ -378,23 +429,26 @@ def _load_manifest_and_recipes(
         contains_start_opcode=False,
         risk_level="medium",
         notes=[
-            "Full 3-slot (A/B/C) manifest sync prevents xBloom Studio single-slot 'RETRY' state.",
-            "Existing slots on the machine cannot be read back reliably and will be overwritten.",
+            t("preset.note_three_slot", lang),
+            t("preset.note_overwrite", lang),
         ],
     )
     return manifest, slot_recipes, plan
 
 
-def plan_preset_sync(config: AppConfig, manifest_path: Path) -> dict[str, Any]:
+def plan_preset_sync(
+    config: AppConfig, manifest_path: Path, *, lang: Language | None = None
+) -> dict[str, Any]:
+    eff_lang = resolve_lang(lang, config.language)
     manifest, slot_recipes, plan = _load_manifest_and_recipes(
-        manifest_path, water_source=config.water_source
+        manifest_path, water_source=config.water_source, lang=eff_lang
     )
     return {
         "plan": plan.model_dump(mode="json"),
         "slots": {
             s: {
                 "recipe_id": slot_recipes[s].id,
-                "name": slot_recipes[s].name,
+                "name": slot_recipes[s].localized_name(eff_lang),
                 "dose_g": slot_recipes[s].dose_g,
                 "water_ml": slot_recipes[s].total_pour_water_ml,
                 "scale": manifest.slots[s].scale,

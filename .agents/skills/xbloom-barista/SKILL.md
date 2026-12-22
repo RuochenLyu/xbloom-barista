@@ -1,88 +1,94 @@
 ---
 name: xbloom-barista
 description: >-
+  面向 xBloom Studio 手冲咖啡机的 AI 咖啡师技能：识别豆袋照片、推理并四层校验手冲配方、
+  通过蓝牙（仅上膛）安全加载配方、同步 A/B/C 三槽预设，并基于品鉴反馈做单变量迭代微调。
   Design, hardware-validate, and safely load custom pour-over coffee recipes onto an
-  xBloom Studio coffee machine via Bluetooth LE, and run a tasting-feedback refinement
-  loop. Activate when the user shares a coffee bean bag photo, asks to brew or dial in
-  beans on xBloom Studio, asks to sync A/B/C presets, or shares tasting notes after a cup.
+  xBloom Studio coffee machine via Bluetooth LE, and run a tasting-feedback refinement loop.
+  Activate when the user shares a coffee bean bag photo, asks to brew or dial in beans on
+  xBloom Studio, asks to sync A/B/C presets, or shares tasting notes after a cup.
 ---
 
-# xBloom Studio AI Barista Workflow
+# xBloom Studio AI 咖啡师工作流
 
-Use this skill to turn a coffee bag photo or bean description into a hardware-validated
-xBloom Studio recipe, safely arm the machine via `xbar`, and refine future cups from
-tasting feedback.
+使用本技能将用户的咖啡豆袋照片或豆款描述转化为经过四层硬件校验的 **xBloom Studio** 配方，通过 `xbar` 安全地仅上膛推送到机器，并在喝完后根据品鉴反馈单变量微调下一杯。
 
-## Hard Safety & Honesty Rules (Never Violate)
+## 语言规则（中英文双语，默认中文）
 
-1. **Never bypass `xbar recipe validate` + `xbar recipe compile`.** Every recipe pushed to the machine must pass L1–L4 deterministic validation (including the firmware float32 grind-size commit gate).
-2. **Never attempt to start hot water automatically.** `xbar brew load` is strictly arm-only; the user always confirms physically on the xBloom Studio.
-3. **Never misrepresent `transport: sim` as a real machine push.** Always check `transport` and `simulated` in the CLI JSON envelope and tell the user plainly if a command ran on the simulator.
-4. **Never claim success when `ok: false`.** Report the structured error code and fix via `hint` (at most 3 validation retries before asking the user).
-5. **Never fabricate illegible bag metadata.** Track confidence for roast level, process, and roast date; ask the user only for missing fields that materially change extraction.
+- **默认使用简体中文**与用户沟通、展示确认卡、解释萃取逻辑与单变量微调原因。
+- 若用户使用英文提问或明确要求英文，则切换为英文回复，并在调用 `xbar` 时传入 `--lang en`。
 
-## End-to-End SOP
+## 硬性安全与诚实红线（绝不可违反）
 
-### 1. Identify Coffee Bean
-Read [bean-identification.md](./references/bean-identification.md) when working from a bean bag photo.
-- Extract roaster, name, origin, varietal, process, roast level, roast date, and tasting notes with confidence (`high`/`medium`/`low`).
-- If `roast_level`, `process`, or `roast_date` is missing/unclear, ask at most 2 concise clarifying questions (or state explicit defaults if the user wants an immediate draft).
-- Save the bean into `XBAR_HOME`:
+1. **绝不绕过 `xbar recipe validate` + `xbar recipe compile`。** 所有推送至机器的配方必须通过 L1–L4 确定性校验（含固件 `float32` 研磨提交门）。
+2. **绝不尝试自动启动热水冲煮。** `xbar brew load` 严格为仅上膛模式（arm-only），必须由用户在 xBloom Studio 机身上物理确认启动。
+3. **绝不把模拟运行（`transport: sim`）说成真机推送。** 每次必须核对 CLI JSON 信封里的 `transport` 和 `simulated` 字段，如在模拟器上运行须明确告知用户。
+4. **当 `ok: false` 时绝不宣称成功。** 直接报告结构化错误码并按 `hint` 修正（连续校验修正最多 3 次，仍失败则询问用户）。
+5. **绝不编造看不清的豆袋信息。** 为烘焙度、处理法、烘焙日期标注置信度（`high`/`medium`/`low`），仅对显著影响萃取的缺失关键项向用户追问。
+
+## 端到端标准作业流程（SOP）
+
+### 1. 识别咖啡豆
+处理豆袋照片时先阅读 [bean-identification.md](./references/bean-identification.md)。
+- 提取烘焙商、豆名、产区、品种、处理法、烘焙度、烘焙日期与风味描述，并标注置信度（`high`/`medium`/`low`）。
+- 若 `roast_level`、`process` 或 `roast_date` 缺失/模糊，最多提出 2 个简短澄清问题（如果用户明确说“先直接出方案”，则写明默认假设）。
+- 将豆子档案存入仓库外的 `XBAR_HOME`：
   ```bash
   xbar bean add - --json <<'EOF'
   ...
   EOF
   ```
 
-### 2. Gather Context (History + Knowledge Base + Optional Community)
-Run one context call to fetch past cups for this bean, similar high-rated brews, matching archetypes, and hardware bounds:
+### 2. 聚合上下文（历史日志 + 双语知识库 + 可选社区）
+一次调用即可拿到该豆历史记录、相似高分杯、推荐通用原型/精选方案及硬件边界：
 ```bash
 xbar context --bean <bean_id> --json
 ```
-Optionally consult the knowledge base or public xBloom community hub:
+按需查阅内置双语知识库或公开社区配方库：
 ```bash
 xbar kb show extraction/cot-framework
-xbar community search "<origin or roaster>" --lang zh --json
+xbar kb recipes
+xbar community search "<产区或烘焙商>" --lang zh --json
 ```
 
-### 3. Reason & Author Candidate Recipe
-Read [recipe-design.md](./references/recipe-design.md) for the CoT extraction checklist and YAML schema.
-- Reason across roast solubility, processing method, `days_off_roast`, dripper (`omni` vs `other` vs `xpod`), grinder size/RPM, temperature taper, and pour structure (3–5 pours recommended).
-- Validate and compile before showing the user:
+### 3. 萃取推理并编写候选配方
+阅读 [recipe-design.md](./references/recipe-design.md) 获取 CoT 萃取清单与 YAML Schema。
+- 综合烘焙溶解度、处理法、`days_off_roast`、滤杯（`omni` / `other` / `xpod`）、研磨度/转速、温度阶梯与注水段数（推荐 3–5 段）进行推理。
+- 展示给用户前必须先完成校验与编译：
   ```bash
   xbar recipe validate - --json < candidate.yaml
   xbar recipe compile - --show-packets --json < candidate.yaml
   ```
-- If the float32 grind-size commit gate fails, run `xbar recipe normalize candidate.yaml --json` and inspect the adjustment diff.
+- 若触发 `float32` 研磨提交门不匹配，运行 `xbar recipe normalize candidate.yaml --json` 并核对调整 diff。
 
-### 4. Present Concise Confirmation Card
-Before touching BLE, present a short confirmation card with:
-- Bean & target flavor rationale
-- Dose, ratio, total water, grind size, RPM, dripper, estimated brew time
-- Per-pour table (volume, temp, pattern, flow, pause)
-- Physical prep reminder (bean dose, dripper/filter, water tank check, ice if iced)
-- Wait for explicit user intent to push to the machine (unless they already asked to load it right away).
+### 4. 展示精简确认卡
+在触碰蓝牙前，向用户展示清晰的确认卡：
+- 豆子信息与目标风味逻辑
+- 粉量、粉水比、总水量、研磨度、转速、滤杯与预估总时长
+- 分段注水表（水量、水温、注水方式、流速、停顿时长）
+- 物理准备提醒（称豆、滤杯/滤纸、检查水箱，冰手冲提示预置冰量）
+- 等待用户明确同意后再推送给机器（除非用户一开始已明确要求直接上膛）。
 
-### 5. Load to xBloom Studio (Arm-Only) or Sync Presets
-Read [safety-and-remote.md](./references/safety-and-remote.md) and [cli-contract.md](./references/cli-contract.md) for BLE / Home Mac / Rex notes.
-- Load for immediate physical confirmation:
+### 5. 蓝牙仅上膛或同步 A/B/C 三槽预设
+操作前阅读 [safety-and-remote.md](./references/safety-and-remote.md) 与 [cli-contract.md](./references/cli-contract.md)。
+- 推送仅上膛配方等待机身物理确认：
   ```bash
   xbar brew load candidate.yaml --transport ble --json
   ```
-- Sync all three A/B/C dial presets (never single-slot):
+- 同步全部 A/B/C 三槽预设（严禁单槽写入）：
   ```bash
   xbar preset plan slots.yaml --json
   xbar preset sync slots.yaml --confirm <plan_hash> --transport ble --json
   ```
-- Remind the user to confirm on the machine dial once `state: "ARMED"` and `simulated: false` are verified.
+- 核对返回中 `state: "ARMED"` 且 `simulated: false` 后，提醒用户在 xBloom Studio 机身上物理确认启动。
 
-### 6. Tasting Feedback & Next-Cup Refinement Loop
-Read [tasting-loop.md](./references/tasting-loop.md) when the user shares post-brew impressions.
-- Record structured directional feedback (`-2..+2` balance + defects + raw quote):
+### 6. 品鉴反馈与下一杯单变量迭代
+用户分享喝后感受时阅读 [tasting-loop.md](./references/tasting-loop.md)。
+- 将自然语言反馈映射为结构化方向评价（`-2..+2`）+ 缺陷标签，并保留原始表述：
   ```bash
   xbar journal feedback <brew_id> --notes "..." --acidity 1 --defect sour --json
   ```
-- Run the deterministic refinement engine and explain the single-variable change:
+- 运行确定性单变量微调引擎并清晰解释单一调整原因：
   ```bash
   xbar refine <brew_id> --json
   ```

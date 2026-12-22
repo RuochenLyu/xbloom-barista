@@ -1,10 +1,39 @@
-# xBloom Studio Knowledge Base (`knowledge/`)
+# xBloom Studio 咖啡知识库 (`knowledge/`)
 
-Git-tracked, community-verified technical facts, extraction methodology, dripper profiles, and CI-validated recipe archetypes for **xBloom Studio (J15)**.
+简体中文 | [English](en/README.md)
 
-- **`devices/`**: Machine hardware limits, firmware notes, and verified protocol quirks.
-- **`drippers/`**: Calibration profiles for Omni Dripper 2, xPod, and third-party drippers (V60 / Origami / Kalita).
-- **`extraction/`**: Structured CoT reasoning framework, 48mm burr grind/RPM guide, and sensory refinement rules.
-- **`archetypes/`**: Curated starter recipes using the exact `xbar` YAML schema (all verified by CI through L1–L4 validation).
+本目录存放随 Git 维护的 **xBloom Studio (J15)** 社区验证硬件事实、萃取方法论、滤杯校准档案，以及经过 CI 四层校验与 `float32` 提交门验证的通用原型与精选冲煮方案。
 
-> Personal beans, brews, telemetry, and tasting notes are NOT stored here; they live outside Git in `XBAR_HOME` (default `~/.xbloom-barista`).
+## 目录结构
+
+```text
+knowledge/
+├── README.md              # 知识库总览（中文默认）
+├── SCHEMA.md              # 冲煮方案 YAML 数据规范与贡献指南
+├── schemas/
+│   └── recipe.schema.json # 由 Pydantic 模型自动导出的 JSON Schema（CI 防漂移校验）
+├── devices/               # 机型硬件边界与已知固件/协议特性
+├── drippers/              # Omni Dripper 2、xPod 与第三方滤杯（V60/Origami/Kalita）参数档案
+├── extraction/            # CoT 萃取框架、48mm 锥刀研磨与转速指南、感官微调矩阵
+├── archetypes/            # 通用起点原型配方（按处理法、烘焙度、滤杯与冷热分类）
+├── recipes/               # 精选经典技法与产区风格冲煮方案（全部通过 CI L1–L4 校验）
+└── en/                    # 英文镜像文档（`xbar kb show --lang en` 自动读取）
+```
+
+## 常用检索命令
+
+```bash
+# 查看全部知识条目（默认中文）
+xbar kb list
+
+# 查看通用原型与精选冲煮方案
+xbar kb archetypes
+xbar kb recipes
+
+# 中英文关键词均可检索（如 "水洗" / "washed" / "4:6" / "瑰夏"）
+xbar kb search "水洗 浅烘"
+xbar kb show extraction/cot-framework
+xbar kb show extraction/cot-framework --lang en
+```
+
+> **个人数据分离原则**：你个人的豆子档案、冲煮记录、遥测日志与品鉴反馈**绝不**存放在本目录，而是保存在仓库外的 `XBAR_HOME`（默认 `~/.xbloom-barista`）。

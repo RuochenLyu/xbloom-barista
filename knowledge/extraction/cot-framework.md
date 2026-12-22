@@ -1,31 +1,34 @@
-# CoT Coffee Extraction Framework for xBloom Studio
+# xBloom Studio CoT 咖啡萃取推理框架
 
-Before choosing numeric parameters, reason step by step through these 6 extraction dimensions instead of blindly copying a template:
+简体中文 | [English](../en/extraction/cot-framework.md)
 
-## 1. Bean Solubility & Density
-- **Roast level** is the #1 driver of solubility:
-  - *Ultra-light / Light*: dense, low solubility → higher thermal energy (`91–94 °C`), finer grind (`50–56` on Omni), longer bloom (`35–45 s`), higher ratio (`1:16`).
-  - *Light-medium / Medium*: moderate solubility → `89–92 °C`, grind `56–62`, ratio `1:15–1:16`.
-  - *Medium-dark / Dark*: porous, high solubility → lower temperature (`84–88 °C`), coarser grind (`62–70`), fewer pours (3 pours), gentler agitation (`center` / `circular`), shorter ratio (`1:14–1:15`).
-- **Altitude & varietal**: High-altitude (>1800 m) Ethiopian/Kenyan/Geisha beans are denser and tolerate slightly hotter water & cleaner high-RPM grinding.
+在设定具体数值参数之前，请按以下 5 个萃取维度逐步推理，而不要机械套用模板：
 
-## 2. Processing Method → Bloom, Temperature & Agitation
-- **Washed (水洗)**: Cleanest structure, lower solubility than naturals → `91–94 °C`, bloom `2.5–3×` dose (`35–45 s`), spiral + circular pours, `90–100 RPM`.
-- **Honey (蜜处理)**: Sweeter, moderate fines → `89–92 °C`, bloom `3×` dose (`35 s`), `80–90 RPM`.
-- **Natural (日晒)**: Higher solubility, more fines & intense fruit → drop temp `1–2 °C` (`89–91 °C`), coarser by `+2–4` steps, avoid heavy late agitation (`agitate_after: false`).
-- **Anaerobic / Thermal Shock / Co-ferment (厌氧/特殊处理)**: Very high solubility, easy to over-extract boozy/astringent notes → lower temp (`86–89 °C`), coarser grind (`58–64`), lower RPM (`70–80`) or clean 3-pour profile, **disable agitation**, gentle `center`/`circular` final pour.
+## 1. 咖啡豆溶解度与密度
+- **烘焙度**是决定溶解度的第一驱动因素：
+  - **极浅烘 / 浅烘**：豆体致密、溶解度低 → 需要更高热能（`91–94 °C`）、偏细研磨（Omni 约 `50–56`）、更长闷蒸（`35–45 s`）、稍长粉水比（`1:16`）。
+  - **中浅烘 / 中烘**：溶解度适中 → `89–92 °C`，研磨 `56–62`，粉水比 `1:15–1:16`。
+  - **中深烘 / 深烘**：结构疏松、溶解度高 → 降低水温（`84–88 °C`）、调粗研磨（`62–70`）、减少注水段数（3 段）、温和搅动（`center` / `circular`）、缩短粉水比（`1:14–1:15`）。
+- **海拔与品种**：高海拔（`>1800 m`）埃塞、肯尼亚、巴拿马瑰夏密度高，更能承受较高水温与高转速（`100–120 RPM`）带来的干净萃取。
 
-## 3. Degassing (`days_off_roast`)
-- **0–5 days (very fresh)**: Heavy CO₂ blocks water contact → extend bloom pause (`40–50 s`), slightly lower initial water temp or use a gentler bloom pour (`3.0 mL/s`).
-- **7–28 days (peak window)**: Standard bloom (`30–40 s`).
-- **30+ days (aged)**: Low CO₂, aromatics fade → shorten bloom pause (`20–30 s`), consider slightly tighter ratio (`1:15`) and cooler tail pour to keep sweetness crisp.
+## 2. 处理法 → 闷蒸、水温与搅动策略
+- **水洗（Washed）**：结构最干净、溶解度低于日晒 → `91–94 °C`，闷蒸 `2.5–3×` 粉量（`35–45 s`），主段 `spiral` + `circular`，转速 `90–100 RPM`。
+- **蜜处理（Honey）**：甜感突出、细粉适中 → `89–92 °C`，闷蒸 `3×` 粉量（`35 s`），转速 `80–90 RPM`。
+- **日晒（Natural）**：溶解度较高、细粉略多、果香浓郁 → 水温下调 `1–2 °C`（`89–91 °C`），研磨调粗 `+2–4` 格，后段避免过度搅动（`agitate_after: false`）。
+- **厌氧 / 热冲击 / 特殊发酵（Anaerobic / Co-ferment）**：溶解度极高，极易过萃出酒感苦涩 → 水温压低至 `86–89 °C`，研磨调粗（`58–64`），转速 `70–80 RPM`，采用柔和 3 段注水并**关闭震动搅动**，尾段用 `center` / `circular` 收尾。
+- **低因豆（Decaf）**：脱因工艺使细胞壁更脆弱、细粉多且溶解快 → 水温 `85–88 °C`，研磨 `60–66`，减少段数与搅动。
 
-## 4. Pour Structure (3–5 Pours Recommended)
-- **Pour 1 (Bloom)**: `2.5–3×` dose (e.g. `40–45 mL` for `15 g`), `center` or `spiral`, `pause_s: 30–45`.
-- **Middle pours (Sweetness & Body)**: Split main water into 1–2 structured pulses (`spiral` or `circular`), `pause_s: 10–20`.
-- **Final pour (Balance & Clarity)**: Taper temperature down by `1–2 °C` on light/medium beans to avoid bitter/astringent tail extraction; use `center` for clean finish, `pause_s: 0`.
+## 3. 养豆天数（`days_off_roast`）与排气
+- **0–5 天（极新鲜）**：二氧化碳含量高，阻碍水粉接触 → 延长闷蒸停顿（`40–50 s`），闷蒸水流保持温和（`3.0 mL/s`）。
+- **7–28 天（黄金赏味期）**：标准闷蒸（`30–40 s`）。
+- **30 天以上（熟豆/衰减期）**：气体减少、香气变淡 → 缩短闷蒸（`20–30 s`），可略微收紧粉水比（`1:15`）并降低尾段水温以保甜感。
 
-## 5. Exact Hardware Commit-Gate Check
-- Pick an integer `dose_g` (15 g or 16 g is ideal on Omni).
-- Ensure `sum(pours) == trunc(f32(ratio_byte / 10) * dose_g)`.
-- Always run `xbar recipe validate` and `xbar recipe compile` before showing the final confirmation card.
+## 4. 注水结构（推荐 3–5 段）
+- **第 1 段（闷蒸 Bloom）**：`2.5–3×` 粉量（15 g 粉约 `40–45 mL`），`center` 或 `spiral`，停顿 `pause_s: 30–45`。
+- **中段（甜感与醇厚度）**：将主注水拆分为 1–2 段节奏清晰的脉冲（`spiral` 或 `circular`），段间停顿 `10–20 s`。
+- **尾段（平衡与干净度）**：浅/中烘建议尾段降温 `1–2 °C`，改用 `center` 中心注水以减少后段单宁/涩感，停顿 `pause_s: 0`。
+
+## 5. 硬件提交门（Float32 Commit Gate）校验
+- 粉量 `dose_g` 取整数（Omni 黄金区为 `15 g` 或 `16 g`）。
+- 保证 `sum(pours) == trunc(f32(ratio_byte / 10) * dose_g)`，且水箱模式总水量 `<= 500 mL`。
+- 向用户展示确认卡前，**务必**执行 `xbar recipe validate` 与 `xbar recipe compile`。

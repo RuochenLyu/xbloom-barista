@@ -1,0 +1,37 @@
+name: "真机固件验收报告 / Hardware Verification Report (H0–H6)"
+description: "汇报某固件版本上的 H0–H6 真机验收结果或协议差异"
+labels: ["hardware-verification"]
+body:
+  - type: input
+    id: firmware
+    attributes:
+      label: "机器型号与固件版本 / Model & Firmware Version"
+      placeholder: "例如：xBloom Studio J15 / V12.0D.500"
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: "宿主机系统与执行方式 / Host OS & Execution Mode"
+      placeholder: "例如：macOS 15 Apple Silicon / Rex GUI Terminal"
+    validations:
+      required: true
+  - type: checkboxes
+    id: stages
+    attributes:
+      label: "已通过阶段 / Passed Stages"
+      options:
+        - label: "H0 环境预检 / Pre-flight"
+        - label: "H1 只读握手 (8100) 与 MachineInfo"
+        - label: "H2 实时遥测监听 (`device watch`)"
+        - label: "H3 仅上膛加载（确认未自动启动）"
+        - label: "H4 研磨提交门 A→B→A 回读"
+        - label: "H5 首杯实冲与品鉴微调"
+        - label: "H6 扩展功能（8004免研磨 / >127mL分块 / A/B/C三槽）"
+  - type: textarea
+    id: findings
+    attributes:
+      label: "观察到的现象或固件差异 / Observations & Protocol Notes"
+      description: "请脱敏真实序列号与蓝牙地址后再粘贴日志"
+    validations:
+      required: true

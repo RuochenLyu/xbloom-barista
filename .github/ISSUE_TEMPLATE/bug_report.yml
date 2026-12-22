@@ -1,0 +1,26 @@
+name: "缺陷反馈 / Bug Report"
+description: "报告 CLI、校验器、BLE 蓝牙协议或文档中的问题 / Report a bug"
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: "问题描述 / Summary"
+      description: "简要描述遇到的问题与预期行为"
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: "运行环境 / Environment"
+      placeholder: "例如：macOS 15, Python 3.12, xbar 0.2.0, Firmware V12.0D.500"
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: "复现步骤与命令输出 / Steps to Reproduce & Output"
+      description: "请附上 `xbar doctor --json` 与脱敏后的报错输出（切勿包含个人隐私或真实 BLE UUID）"
+      render: shell
+    validations:
+      required: true

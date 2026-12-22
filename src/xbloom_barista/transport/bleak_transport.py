@@ -10,6 +10,7 @@ Enforces:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from typing import Any, Literal
 
 from ..domain import spec
@@ -36,6 +37,7 @@ class BleakTransport:
         self._client: Any = None
         self._connected_device: DiscoveredDevice | None = None
         self._max_wwr: int = 185
+        self._bg_tasks: set[asyncio.Task[Any]] = set()
 
     @property
     def kind(self) -> Literal["sim", "ble", "replay"]:
@@ -152,7 +154,9 @@ class BleakTransport:
         def _on_notify(_sender: Any, data: bytearray) -> None:
             res = callback(bytes(data))
             if asyncio.iscoroutine(res):
-                asyncio.create_task(res)
+                task = asyncio.create_task(res)
+                self._bg_tasks.add(task)
+                task.add_done_callback(self._bg_tasks.discard)
 
         await self._client.start_notify(spec.BLE_FFE2_NOTIFY_UUID, _on_notify)
 
@@ -181,10 +185,8 @@ class BleakTransport:
         if self._client is not None:
             try:
                 if getattr(self._client, "is_connected", False):
-                    try:
+                    with contextlib.suppress(Exception):
                         await self._client.stop_notify(spec.BLE_FFE2_NOTIFY_UUID)
-                    except Exception:
-                        pass
                     await self._client.disconnect()
             finally:
                 self._client = None

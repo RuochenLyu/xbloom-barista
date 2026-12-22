@@ -83,3 +83,66 @@ def test_cli_never_exposes_brew_start() -> None:
 
     res = runner.invoke(app, ["brew", "start"])
     assert res.exit_code != 0
+
+
+def test_cli_bilingual_default_zh_english_switch_and_device_watch(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("XBAR_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("XB_TRANSPORT", "sim")
+    monkeypatch.delenv("XBAR_LANG", raising=False)
+
+    # --version
+    r_ver = runner.invoke(app, ["--version"])
+    assert r_ver.exit_code == 0
+    assert "xbar " in r_ver.stdout
+
+    # Default language is Chinese ('zh')
+    r_doc_zh = runner.invoke(app, ["doctor", "--json"])
+    assert r_doc_zh.exit_code == 0
+    doc_zh = json.loads(r_doc_zh.stdout)
+    assert doc_zh["data"]["language"] == "zh"
+    assert "仅上膛" in doc_zh["data"]["notes"][1]
+
+    # Switch to English via --lang en
+    r_doc_en = runner.invoke(app, ["doctor", "--lang", "en", "--json"])
+    assert r_doc_en.exit_code == 0
+    doc_en = json.loads(r_doc_en.stdout)
+    assert doc_en["data"]["language"] == "en"
+    assert "arm-only" in doc_en["data"]["notes"][1]
+
+    # Curated recipes & archetypes CLI commands
+    r_recipes = runner.invoke(app, ["kb", "recipes", "--json"])
+    assert r_recipes.exit_code == 0
+    recipes_env = json.loads(r_recipes.stdout)
+    assert recipes_env["data"]["lang"] == "zh"
+    assert len(recipes_env["data"]["recipes"]) >= 6
+
+    r_recipes_en = runner.invoke(app, ["kb", "recipes", "--lang", "en", "--json"])
+    assert r_recipes_en.exit_code == 0
+    recipes_en = json.loads(r_recipes_en.stdout)["data"]["recipes"]
+    assert any("4:6" in r["display_name"] and "Sweet" in r["display_name"] for r in recipes_en)
+
+    # device watch on simulator + trace recording (H2 verification command)
+    trace_file = tmp_path / "h2-watch.jsonl"
+    r_watch = runner.invoke(
+        app,
+        [
+            "device",
+            "watch",
+            "--duration",
+            "0.05",
+            "--transport",
+            "sim",
+            "--record-trace",
+            str(trace_file),
+            "--json",
+        ],
+    )
+    assert r_watch.exit_code == 0
+    watch_env = json.loads(r_watch.stdout)
+    assert watch_env["ok"] is True
+    assert watch_env["transport"] == "sim"
+    assert watch_env["simulated"] is True
+    assert watch_env["data"]["event_count"] >= 1
+    assert trace_file.is_file()

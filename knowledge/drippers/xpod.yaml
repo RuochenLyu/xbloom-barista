@@ -1,11 +1,18 @@
-name: Official xPod
+name: 官方 xPod 胶囊滤杯
 dripper_id: xpod
 api_cup_type: 1
 dose_g_range: [15, 15]
 recommended_dose_g: [15, 15]
 cup_weight_range_g: [80.0, 200.0]
 geometry: official_pod_dripper
-description: Pre-portioned 15 g compostable xBloom xPod.
+description: 官方定量 15 g 可降解预装豆胶囊滤杯 xPod。
 tuning_notes:
-  - "Dose is fixed at 15 g."
-  - "Prefer moderate flow (3.0–3.2 mL/s) to avoid overflow on fine grinds."
+  - "粉量固定为 15 g。"
+  - "细研磨时建议使用适中流速（3.0–3.2 mL/s）防止水位过高溢杯。"
+i18n:
+  en:
+    name: Official xPod
+    description: Pre-portioned 15 g compostable xBloom xPod.
+    tuning_notes:
+      - "Dose is fixed at 15 g."
+      - "Prefer moderate flow (3.0–3.2 mL/s) to avoid overflow on fine grinds."

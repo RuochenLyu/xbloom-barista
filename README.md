@@ -1,80 +1,113 @@
-# xBloom AI Barista (`xbloom-barista`)
+# xBloom AI 咖啡师 (`xbloom-barista`)
 
-> Unofficial, safety-first CLI, BLE controller, coffee knowledge base, optional MCP server, and Agent Skill for the **xBloom Studio** pour-over coffee machine.
-> Not affiliated with or endorsed by xBloom.
+简体中文 | [English](README.en.md)
 
-## What It Does
+> 面向 **xBloom Studio (J15)** 手冲咖啡机的非官方、安全优先 CLI、蓝牙（BLE）仅上膛控制器、双语咖啡知识库与精选冲煮方案库、可选 MCP Server 与 Agent Skill。  
+> 本项目与 xBloom 官方无隶属或背书关系。
 
-Designed for a seamless **photo → AI extraction reasoning → hardware-verified recipe → local BLE load → tasting refinement** loop:
+## 核心能力
 
-1. Snap a photo of a coffee bean bag (e.g. from the Antigravity mobile app) and tell your agent your mood/taste preference.
-2. The agent uses the bundled **Agent Skill** (`.agents/skills/xbloom-barista/SKILL.md`), shared coffee **Knowledge Base** (`knowledge/`), optional unauthenticated **xBloom Community Hub** search, and your personal **Brew Journal** (`XBAR_HOME`) to design a tailored recipe.
-3. `xbar` enforces **4-layer deterministic hardware validation** — including the exact firmware **float32 grind-size commit gate**, discrete temperature domain (`RT`, `40–95°C`, `BP`), flow rate (`3.0–3.5 mL/s`), water tank limit (`<= 500 mL`), and independent wire-frame inspection.
-4. `xbar brew load` pushes the recipe over local Bluetooth LE (**arm-only** — it never sends a start/hot-water command; you confirm physically on the machine).
-5. After tasting, tell the agent what you tasted; `xbar` logs the feedback and runs deterministic single-variable refinement rules for the next cup.
+专为 **拍豆袋照片 → AI 萃取推理 → 四层硬件校验 → 本地蓝牙仅上膛 → 机身物理确认冲煮 → 品鉴反馈单变量迭代** 闭环而设计：
 
-## Safety Model
+1. **识豆建档**：用手机拍摄咖啡豆袋照片并告知偏好风味，Agent 通过内置 Agent Skill（[SKILL.md](.agents/skills/xbloom-barista/SKILL.md)）提取产区、处理法、烘焙度、烘焙日期与风味描述，并自动计算动态养豆天数。
+2. **知识库与方案检索**：结合随仓库维护的中英文双语 **咖啡知识库与精选冲煮方案库**（[`knowledge/`](knowledge/README.md)，含 10 套通用原型 + 6 套精选经典/产区方案）、可选免登录 **xBloom 公开社区配方库**，以及你私有的 **个人冲煮日志**（`XBAR_HOME`）生成定制配方。
+3. **四层确定性硬件校验**：`xbar` 强制执行 L1–L4 校验，包括固件 **`float32` 研磨提交门（防静默沿用旧研磨刻度）**、离散温度域（`RT` / `40–95 °C` / `BP`，拒绝 `96`/`97`）、流速（`3.0–3.5 mL/s`）、水箱 500 mL 硬上限与独立纯 Python 线帧反解核验。
+4. **蓝牙仅上膛（Arm-Only）**：`xbar brew load` 通过本地 Bluetooth LE 将配方加载到机器，**永不发送热水启动指令**；始终由你在机器前物理确认开始冲煮。
+5. **品鉴单变量迭代**：喝完后用自然语言反馈口感（如“有点尖酸”或“又酸又涩”），`xbar refine` 运行确定性单变量微调规则（甚至能识别酸涩并存的通道效应），为下一杯生成可解释的精确微调方案。
 
-- **Load and Start are strictly separated.** `xbar brew load` constructs only `[8100, 8102, 8104, 8001/8004]` and passes every outgoing frame through a byte-level forbidden-opcode guard that rejects execute/start opcodes (`8002`, `4506`, `3500`, `4512`).
-- **Offline-first by default.** `--transport` defaults to `sim` (a hostile stateful firmware simulator) unless explicitly set to `ble` or configured on your home Mac. Every `--json` response includes `transport` and `simulated` so agents never confuse a dry-run or simulation with a real machine push.
-- **No silent recipe mutation.** `xbar recipe validate` only diagnoses errors; `xbar recipe normalize` produces an explicit, diffable candidate recipe.
-- **3-slot preset manifest.** Writing only one A/B/C slot can leave xBloom Studio stuck on `RETRY`; `xbar preset plan` / `xbar preset sync` manage all three slots explicitly.
+## 安全边界设计
 
-## Quick Start (Dev Mac — No Physical Machine Needed)
+- **加载与启动严格分离**：`xbar brew load` 仅构造 `[8100, 8102, 8104, 8001/8004]`，所有出站字节帧在写入蓝牙前必须通过字节级禁令防火墙，拦截一切启动/执行操作码（`8002`、`4506`、`3500`、`4512`）。CLI 与 `xbar-mcp` 均不暴露 `brew start`。
+- **离线模拟器默认优先**：除非显式指定 `--transport ble` 或在家用 Mac 配置为 `ble`，默认运行在敌意有状态固件模拟器（`sim`）上；所有 `--json` 返回均明确附带 `transport` 与 `simulated` 字段，防止 Agent 误判。
+- **校验绝不静默篡改**：`xbar recipe validate` 只诊断报错；`xbar recipe normalize` 显式生成对齐 `float32` 提交门的候选配方并输出变更 diff。
+- **A/B/C 三槽全量清单同步**：单槽写入易令 xBloom Studio 卡在 `RETRY` 状态；`xbar preset plan` / `xbar preset sync` 强制管理全部三槽并校验确认哈希。
+- **个人数据严格分离**：豆子档案、冲煮记录、遥测与本机蓝牙地址均存放在仓库外的 `XBAR_HOME`（默认 `~/.xbloom-barista`），避免误提交隐私数据。
+
+## 快速上手（开发机离线模式 — 无需真机）
 
 ```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
 
-# Run full offline test suite (unit + property + hostile simulator + CLI contract)
+# 运行完整离线测试套件（单元 + Hypothesis 属性测试 + 敌意模拟器 + CLI 契约 + 配方库校验）
 pytest
 
-# Inspect environment
-xbar doctor --json
+# 环境体检（默认中文输出，可用 --lang en 切换英文）
+xbar doctor
+xbar doctor --lang en --json
 
-# Validate & compile a recipe (inspect wire frames + float32 grind commit gate)
-xbar recipe validate examples/recipes/ethiopia-washed-v1.yaml --json
+# 浏览内置通用原型与精选冲煮方案
+xbar kb archetypes
+xbar kb recipes
+xbar kb search "水洗 浅烘"
+
+# 校验与编译配方（核验蓝牙线帧与 float32 研磨提交门）
+xbar recipe validate examples/recipes/ethiopia-washed-v1.yaml
 xbar recipe compile examples/recipes/ethiopia-washed-v1.yaml --show-packets --json
 
-# Load onto the hostile firmware simulator (no real BLE needed)
-xbar brew load examples/recipes/ethiopia-washed-v1.yaml --transport sim --json
+# 推送至敌意固件模拟器验证完整上膛与回读流程
+xbar brew load examples/recipes/ethiopia-washed-v1.yaml --transport sim
 ```
 
-## Home Mac Setup (Real xBloom Studio over Bluetooth LE)
+## 家用 Mac 真机部署（Bluetooth LE）
 
 ```bash
 pip install -e ".[ble,community,dev]"
 xbar doctor
 xbar device scan --transport ble
 xbar device info --transport ble
+xbar device watch --duration 15 --transport ble --record-trace local_traces/h2-watch.jsonl
 xbar brew load examples/recipes/ethiopia-washed-v1.yaml --transport ble
 ```
 
-See [docs/home-mac-verification.md](docs/home-mac-verification.md) for the staged `H0–H6` hardware acceptance checklist and macOS Bluetooth / Rex remote execution notes.
+完整分阶段真机验收手册（`H0–H6`）及 macOS 蓝牙 TCC / Rex 远程触发说明见 [docs/home-mac-verification.md](docs/home-mac-verification.md)。
 
-## Repository Layout
+## 语言配置（中英文双语，默认中文）
+
+所有文档、知识库、冲煮方案元数据与 CLI 人类可读输出均默认**简体中文（`zh`）**，支持无缝切换为英文（`en`）：
+
+- 单次命令：`xbar --lang en doctor` 或 `xbar kb recipes --lang en`
+- 环境变量：`export XBAR_LANG=en`
+- 个人配置：在 `~/.xbloom-barista/config.toml` 中设置 `language = "en"`（默认 `"zh"`）
+
+> 机器可读 JSON 字段名、枚举值与错误码（如 `state: "ARMED"`、`E_GRIND_COMMIT_GATE`）在所有语言下保持稳定英文标识符，确保脚本与 Agent 零破坏兼容。
+
+## 仓库架构
 
 ```text
 xbloom-barista/
-├── src/xbloom_barista/     # Domain, 4-layer validator, xbloom-py adapter, wire inspector,
-│                           # Transport (sim/replay/bleak), session, services, journal, CLI, MCP
-├── knowledge/              # Shared Git-tracked device facts, drippers, CoT guide, archetypes
-├── .agents/skills/         # Workspace Agent Skill (Antigravity / Claude Code / Codex)
-├── examples/               # Sample beans, recipes, and 3-slot preset manifests
-├── docs/                   # Synthesized architecture ADRs and home-Mac verification guide
-└── tests/                  # Unit, Hypothesis property, hostile simulator, and CLI contract tests
+├── src/xbloom_barista/     # 领域模型、i18n、四层校验器、xbloom-py 适配层、独立线帧审查器、
+│                           # Transport(sim/replay/bleak)、会话状态机、服务层、日志、CLI、MCP
+├── knowledge/              # Git 维护的双语设备事实、滤杯档案、CoT 指南、通用原型与精选冲煮方案
+│   ├── schemas/            # 自动导出的标准 recipe.schema.json
+│   ├── archetypes/         # 10 套通用手冲起点原型（CI L1–L4 校验）
+│   ├── recipes/            # 6 套精选技法/产区冲煮方案（CI L1–L4 校验）
+│   └── en/                 # 英文镜像文档
+├── .agents/skills/         # 统一 Agent Skill（支持 Antigravity / Claude Code / Codex）
+├── examples/               # 示例豆子、示例配方与 A/B/C 三槽清单
+├── docs/                   # 架构决策记录（ADR）、家用 Mac 验收手册及英文镜像 (docs/en/)
+└── tests/                  # 单元测试、Hypothesis 属性测试、敌意模拟器、架构隔离与配方库门禁测试
 ```
 
-## Optional MCP Server
+## 可选 MCP Server
 
 ```bash
 pip install -e ".[mcp]"
 xbar-mcp
 ```
 
-`xbar-mcp` wraps the same internal `services/` layer over stdio and intentionally **never** registers `brew_start` or raw BLE writes.
+`xbar-mcp` 通过 stdio 复用相同的 `services/` 业务层，且**绝不**注册 `brew_start` 或裸蓝牙写入工具。
 
-## Acknowledgements
+## 文档索引
 
-Built on community reverse-engineering and MIT-licensed open-source work including `Alshekhi/xbloom-py`, `brAzzi64/xbloom-ble`, `Janczykkkko/xbloom-ble`, `ryunana/xbloom-studio-recipe-skill`, `Saievo/xbloom-CoT-Brew`, and `sevenhu20250927-dot/xbloom-brewflow`.
+- 架构与核心设计决策（ADR）：[docs/architecture.md](docs/architecture.md) | [English](docs/en/architecture.md)
+- 家用 Mac 真机部署与 H0–H6 验收：[docs/home-mac-verification.md](docs/home-mac-verification.md) | [English](docs/en/home-mac-verification.md)
+- 知识库与冲煮方案数据规范：[knowledge/SCHEMA.md](knowledge/SCHEMA.md) | [English](knowledge/en/SCHEMA.md)
+- 贡献指南（代码与冲煮方案投稿）：[CONTRIBUTING.md](CONTRIBUTING.md) | [English](docs/en/contributing.md)
+- 安全策略与硬件边界：[SECURITY.md](SECURITY.md) | [English](docs/en/security.md)
+- 版本变更日志：[CHANGELOG.md](CHANGELOG.md)
+
+## 致谢
+
+本项目受益于开源社区对 xBloom Studio 协议与咖啡萃取经验的长期积累，包括 `Alshekhi/xbloom-py`、`brAzzi64/xbloom-ble`、`Janczykkkko/xbloom-ble`、`ryunana/xbloom-studio-recipe-skill`、`Saievo/xbloom-CoT-Brew` 与 `sevenhu20250927-dot/xbloom-brewflow`（MIT 协议）。

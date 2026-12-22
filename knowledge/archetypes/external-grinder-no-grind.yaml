@@ -1,0 +1,65 @@
+schema_version: 1
+id: archetype-external-grinder-no-grind
+name: 外置磨豆机 · 免研磨纯冲煮原型
+device: xbloom-studio
+dripper: omni
+dose_g: 15
+ratio: 16.0
+bypass_ml: 0
+grinder:
+  enabled: false
+  size: null
+  rpm: null
+pours:
+  - label: bloom
+    volume_ml: 45
+    temperature: 92
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 35
+    agitate_before: false
+    agitate_after: false
+  - label: main-1
+    volume_ml: 70
+    temperature: 92
+    flow_ml_s: 3.1
+    pattern: spiral
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: main-2
+    volume_ml: 65
+    temperature: 91
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: finish
+    volume_ml: 60
+    temperature: 90
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - no-grind
+  - external-grinder
+  - omni
+  - hot
+  - cmd-8004
+provenance:
+  source: archetype
+  author: xbloom-barista
+  method: 4-pour-no-grind
+  verified_on_hardware: false
+  target_profile: 精准温控与路径复现的纯冲煮方案，充分发挥外置手磨/平刀磨豆机风味特性
+  rationale: 关闭内置磨豆机（生成 BLE 8004 免研磨配方帧），通过四段稳定温控与节奏化注水专注还原外置磨豆机的颗粒分布。
+notes: 物理准备提醒：请先使用外置磨豆机磨好 15 g 咖啡粉并装入滤杯，再在机身上确认开始冲煮。
+i18n:
+  en:
+    name: External Grinder · Pour-Only (No-Grind)
+    target_profile: Repeatable temperature and pour choreography tailored for externally ground coffee
+    rationale: Disables the onboard grinder (emits BLE opcode 8004) so you can pair xBloom Studio's precision brewer with an external flat-burr or hand grinder.
+    notes: Pre-grind 15 g externally and place the loaded dripper on the machine before confirming start.

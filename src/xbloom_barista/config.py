@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from .i18n import DEFAULT_LANGUAGE, Language, resolve_lang
+
 TransportKind = Literal["sim", "ble", "replay"]
 WaterSource = Literal["tank", "plumbed", "unknown"]
 
@@ -22,6 +24,7 @@ class AppConfig:
     default_transport: TransportKind = "sim"
     water_source: WaterSource = "tank"
     default_dripper: str = "omni"
+    language: Language = DEFAULT_LANGUAGE
     device_name: str | None = None
     device_address: str | None = None
     command_timeout_s: float = 3.0
@@ -87,6 +90,17 @@ def resolve_repo_root() -> Path:
     return here.parents[2]
 
 
+def resolve_knowledge_dir() -> Path:
+    """Locate the shared knowledge directory (checkout `knowledge/` or wheel `_knowledge/`)."""
+    repo_kb = resolve_repo_root() / "knowledge"
+    if repo_kb.is_dir():
+        return repo_kb.resolve()
+    packaged_kb = Path(__file__).resolve().parent / "_knowledge"
+    if packaged_kb.is_dir():
+        return packaged_kb.resolve()
+    return repo_kb.resolve()
+
+
 def load_config(home_override: str | Path | None = None) -> AppConfig:
     home = resolve_home_dir(home_override)
     raw: dict = {}
@@ -104,11 +118,14 @@ def load_config(home_override: str | Path | None = None) -> AppConfig:
     if water_source not in ("tank", "plumbed", "unknown"):
         water_source = "tank"
 
+    language = resolve_lang(config_lang=raw.get("language"))
+
     return AppConfig(
         home_dir=home,
         default_transport=transport,  # type: ignore[arg-type]
         water_source=water_source,  # type: ignore[arg-type]
         default_dripper=str(raw.get("default_dripper", "omni")),
+        language=language,
         device_name=raw.get("device_name"),
         device_address=raw.get("device_address"),
         command_timeout_s=float(raw.get("command_timeout_s", 3.0)),

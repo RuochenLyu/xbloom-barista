@@ -1,20 +1,23 @@
-# xBloom Studio 48mm Conical Burr: Grind Size & RPM Guide
+# xBloom Studio 48mm 锥刀磨豆机：研磨度与转速指南
 
-## Grind Scale (Wire 1–80)
-- **Physical burrs**: 48mm stainless steel conical burrs with anti-static ionizer.
-- **Step resolution**: ~18–19 µm per click (~180 µm at 1 up to ~1050 µm at 80).
-- **Recommended starting zones (Omni Dripper 2, 15–16 g)**:
-  - Iced pour-over (1:10 over ice): `46–52`
-  - Washed light roast (florals/clarity): `52–57`
-  - Honey / medium-light roast: `55–60`
-  - Natural fruity light/medium roast: `56–62`
-  - Anaerobic / co-ferment: `58–65`
-  - Medium-dark / dark roast: `64–72`
-- **For V60 / conical third-party drippers (`other`)**: start `2–4` steps finer than Omni.
+简体中文 | [English](../en/extraction/grind-and-rpm.md)
 
-## Grinder RPM (60–120, Step 10)
-- **Higher RPM (`100–120`)**: Faster burr feed, tends to favor **clarity, florals, and cleaner acidity** (great for washed Ethiopian/Kenyan/Geisha light roasts).
-- **Mid RPM (`80–90`)**: Balanced all-rounder for everyday washed/honey/natural cups.
-- **Lower RPM (`60–70`)**: Slower feed, tends to emphasize **body, roundness, and syrupy texture** (great for medium/dark roasts or when a cup feels thin).
+## 研磨刻度（协议原始值 `1–80`）
+- **物理刀盘**：48mm 不锈钢锥刀，配备抗静电离子发生器。
+- **步进精度**：每格约 `18–19 µm`（刻度 `1` 约 `180 µm` 至刻度 `80` 约 `1050 µm`）。
+- **推荐起点区间（Omni Dripper 2，粉量 15–16 g）**：
+  - 冰手冲（1:10 浓缩热萃落冰）：`46–52`
+  - 浅烘水洗（花香/干净度）：`52–57`
+  - 蜜处理 / 中浅烘：`55–60`
+  - 日晒果香浅/中烘：`56–62`
+  - 厌氧 / 特殊处理：`58–65`
+  - 低因豆（高溶解度）：`60–66`
+  - 中深烘 / 深烘：`64–72`
+- **第三方锥形滤杯（`other`，如 V60 / 折纸）**：下水更快，建议较 Omni 起点**调细 `2–4` 格**。
 
-> Remember: On xBloom Studio, RPM is encoded in the first pour's timing block and only applies when `grinder.enabled: true`.
+## 磨豆机转速（`60–120 RPM`，步进 `10`）
+- **高转速（`100–120 RPM`）**：进豆更快、风味走向更强调**清澈度、花香与明亮酸质**（适合埃塞水洗、肯尼亚、巴拿马瑰夏）。
+- **中转速（`80–90 RPM`）**：均衡百搭档位，适合日常水洗、蜜处理与日晒。
+- **低转速（`60–70 RPM`）**：慢速进豆、风味更突出**醇厚度、圆润感与糖浆质地**（适合中深/深烘，或口感偏薄时微调）。
+
+> **协议说明**：在 xBloom Studio 中，转速字节编码在**第一段注水**的 Timing 块中，且仅在 `grinder.enabled: true` 时生效。

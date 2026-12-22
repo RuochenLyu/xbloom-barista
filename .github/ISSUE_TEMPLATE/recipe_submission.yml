@@ -1,0 +1,39 @@
+name: "冲煮方案投稿 / Brew Recipe Submission"
+description: "向 knowledge/recipes/ 或 archetypes/ 分享你的 xBloom Studio 冲煮方案"
+labels: ["recipe", "knowledge-base"]
+body:
+  - type: input
+    id: title
+    attributes:
+      label: "方案名称（中英文）/ Recipe Name (ZH & EN)"
+      placeholder: "例如：埃塞日晒古吉 · 草莓甜感四段式 / Ethiopia Guji Natural · Strawberry Sweet"
+    validations:
+      required: true
+  - type: dropdown
+    id: verified
+    attributes:
+      label: "是否已在真实 xBloom Studio 上实测验证？/ Verified on real hardware?"
+      options:
+        - "是（已实测冲煮并品鉴）/ Yes"
+        - "否（理论/模拟器设计）/ No (Simulated/Theory)"
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: "固件版本（如已实测）/ Firmware Version (if verified)"
+      placeholder: "例如：V12.0D.500"
+  - type: textarea
+    id: yaml
+    attributes:
+      label: "配方 YAML（请确保通过 `xbar recipe validate`）/ Validated Recipe YAML"
+      description: "参考 knowledge/SCHEMA.md，包含中文主字段、tags 与 i18n.en"
+      render: yaml
+    validations:
+      required: true
+  - type: textarea
+    id: tasting
+    attributes:
+      label: "适用豆型与品鉴说明 / Bean Notes & Tasting Impressions"
+    validations:
+      required: true

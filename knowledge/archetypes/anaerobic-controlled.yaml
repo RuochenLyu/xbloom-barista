@@ -1,6 +1,6 @@
 schema_version: 1
 id: archetype-anaerobic-controlled
-name: 厌氧/特殊处理 · 干净控萃型 (Anaerobic Controlled)
+name: 厌氧 / 特殊处理 · 干净控萃型
 device: xbloom-studio
 dripper: omni
 dose_g: 15
@@ -35,8 +35,24 @@ pours:
     pause_s: 0
     agitate_before: false
     agitate_after: false
+tags:
+  - anaerobic
+  - co-ferment
+  - thermal-shock
+  - omni
+  - hot
+  - controlled
 provenance:
   source: archetype
-  target_profile: "Expressive aromatics without boozy bitterness or dry fermented astringency"
-  rationale: "High solubility anaerobic/co-fermented beans extract fast; 3 calm pours at 87–89°C and grind 60 keep the cup clean and sweet."
-notes: "Starter for anaerobic natural, thermal shock, carbonic maceration, or yeast-inoculated lots."
+  author: xbloom-barista
+  method: 3-pour-low-agitation
+  verified_on_hardware: false
+  target_profile: 香气张扬饱满，同时干净收尾、无厚重酒感苦涩与干涩发酵尾韵
+  rationale: 厌氧及增味发酵豆溶解度极高，极易过萃；采用 60 格偏粗研磨、87–89 °C 低温与 3 段低搅动注水稳住干净度与甜感。
+notes: 适用于厌氧日晒、双重厌氧、热冲击、二氧化碳浸渍或酵母发酵批次。
+i18n:
+  en:
+    name: Anaerobic / Experimental · Clean Controlled
+    target_profile: Expressive aromatics without boozy bitterness or dry fermented astringency
+    rationale: High solubility anaerobic/co-fermented beans extract fast; 3 calm pours at 87–89°C and grind 60 keep the cup clean and sweet.
+    notes: Starter for anaerobic natural, thermal shock, carbonic maceration, or yeast-inoculated lots.

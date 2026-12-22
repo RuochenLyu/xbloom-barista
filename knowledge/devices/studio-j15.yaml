@@ -1,10 +1,15 @@
-# xBloom Studio (J15) Device Profile
-name: xBloom Studio (J15)
+# xBloom Studio (J15) 设备参数档案
+name: xBloom Studio (J15) 硬件规格与蓝牙协议档案
 device_id: xbloom-studio
 baseline_firmware: V12.0D.500
 source_type: reverse_engineered_and_observed
 confidence: high
-description: Hardware bounds and BLE transport facts for xBloom Studio J15.
+description: xBloom Studio (J15) 硬件参数边界、离散温度域、48mm 锥刀规格与 BLE GATT 传输事实。
+
+i18n:
+  en:
+    name: xBloom Studio (J15) Device Profile
+    description: Hardware bounds, discrete temperature domain, 48mm burr specs, and BLE GATT transport facts for xBloom Studio J15.
 
 ble:
   service_uuid: "0000e0ff-3c17-d293-8e48-14fe2e4da212"
@@ -16,7 +21,7 @@ ble:
   handshake_payload: [185, 1]
 
 grinder:
-  burr: "48mm stainless steel conical with anti-static ionizer"
+  burr: "48mm 不锈钢锥刀 + 抗静电离子发生器 (48mm stainless steel conical with anti-static ionizer)"
   wire_range: [1, 80]
   micron_approx_range: [180, 1050]
   micron_per_step_approx: 18.5
@@ -25,7 +30,7 @@ grinder:
   machine_info_report_offset: 30
 
 brewer:
-  temperature_wire_domain: "RT (20) | 40..95 °C | BP (98); 96 and 97 invalid"
+  temperature_wire_domain: "RT (20) | 40..95 °C | BP (98); 96 和 97 非法"
   pour_count_range: [1, 9]
   recommended_pour_count: [3, 5]
   pour_volume_ml_range: [1, 240]

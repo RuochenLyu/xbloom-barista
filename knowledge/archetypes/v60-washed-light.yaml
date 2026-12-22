@@ -1,0 +1,67 @@
+schema_version: 1
+id: archetype-v60-washed-light
+name: V60 锥形滤杯 · 水洗浅烘高香型
+device: xbloom-studio
+dripper: other
+dose_g: 15
+ratio: 16.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 51
+  rpm: 100
+pours:
+  - label: bloom
+    volume_ml: 45
+    temperature: 93
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 35
+    agitate_before: false
+    agitate_after: false
+  - label: spiral-lift
+    volume_ml: 75
+    temperature: 93
+    flow_ml_s: 3.2
+    pattern: spiral
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: sweet-mid
+    volume_ml: 65
+    temperature: 92
+    flow_ml_s: 3.0
+    pattern: spiral
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: center-finish
+    volume_ml: 55
+    temperature: 91
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - v60
+  - other
+  - washed
+  - light
+  - hot
+  - conical
+  - floral
+provenance:
+  source: archetype
+  author: xbloom-barista
+  method: v60-4pour-conical
+  verified_on_hardware: false
+  target_profile: 层次通透、上扬花香与明亮果酸、干净利落的锥形滤杯质感
+  rationale: V60/折纸锥形滤杯下水较 Omni 更快，研磨较 Omni 水洗原型调细 3 格至 51；中段双螺旋充分浸润，末段改中心注水避免冲刷滤壁残粉。
+notes: 需搭配第三方滤杯底座（dripper=other）及 V60 01/02 或折纸锥形滤纸。
+i18n:
+  en:
+    name: V60 Conical · Washed Light Aromatic
+    target_profile: Transparent layers, lifted florals, bright acidity, and crisp conical dripper clarity
+    rationale: Conical V60/Origami filters drain faster than Omni; grind 3 steps finer (51), use twin spiral mid pours, and finish center to avoid washing high-and-dry wall fines.
+    notes: Designed for third-party dripper dock (dripper=other) with Hario V60 or Origami conical paper.

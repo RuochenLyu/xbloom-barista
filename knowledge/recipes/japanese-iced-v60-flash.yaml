@@ -1,0 +1,59 @@
+schema_version: 1
+id: recipe-japanese-iced-v60-flash
+name: V60 日式急冷冰手冲 · 柑橘清爽型（配 100g 冰）
+device: xbloom-studio
+dripper: other
+dose_g: 16
+ratio: 10.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 47
+  rpm: 100
+pours:
+  - label: bloom
+    volume_ml: 40
+    temperature: 93
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 35
+    agitate_before: false
+    agitate_after: false
+  - label: concentrate-1
+    volume_ml: 60
+    temperature: 92
+    flow_ml_s: 3.0
+    pattern: spiral
+    pause_s: 20
+    agitate_before: false
+    agitate_after: false
+  - label: concentrate-2
+    volume_ml: 60
+    temperature: 91
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - iced
+  - japanese-iced
+  - flash-brew
+  - v60
+  - other
+  - light
+  - citrus
+provenance:
+  source: curated
+  author: xbloom-barista
+  method: v60-japanese-flash-iced
+  verified_on_hardware: false
+  target_profile: 冰爽透亮、柑橘与热带果香瞬间锁香，融冰后浓度平衡不水薄
+  rationale: V60 下水快且浓缩热萃仅用 160 mL 热水，研磨细至 47 格并配 20 s 停顿拉满萃取率；落入 100 g 预置冰块后总液量约 260 mL（等效 ~1:16.25）。
+notes: 物理准备提醒：安装第三方 V60 滤杯（dripper=other），在承接壶内预先加入 100 g 实心冰块后再物理确认启动。
+i18n:
+  en:
+    name: Japanese Flash Iced V60 · Crisp Citrus (Over 100g Ice)
+    target_profile: Bright, aromatic flash-chilled iced coffee with locked-in citrus florals and balanced ~1:16.25 dilution
+    rationale: Fast-draining V60 paired with fine 47 grind and 160 mL concentrated hot brew over 100 g pre-loaded ice yields a vibrant, non-watery iced cup.
+    notes: Place V60 on the universal dock (dripper=other) and pre-load 100 g solid ice in the carafe before starting.

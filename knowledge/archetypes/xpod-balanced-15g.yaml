@@ -1,0 +1,64 @@
+schema_version: 1
+id: archetype-xpod-balanced-15g
+name: 官方 xPod · 15g 均衡标准型
+device: xbloom-studio
+dripper: xpod
+dose_g: 15
+ratio: 16.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 56
+  rpm: 90
+pours:
+  - label: bloom
+    volume_ml: 45
+    temperature: 92
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 35
+    agitate_before: false
+    agitate_after: false
+  - label: main-1
+    volume_ml: 70
+    temperature: 92
+    flow_ml_s: 3.0
+    pattern: spiral
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: main-2
+    volume_ml: 65
+    temperature: 91
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: finish
+    volume_ml: 60
+    temperature: 90
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - xpod
+  - balanced
+  - hot
+  - daily
+provenance:
+  source: archetype
+  author: xbloom-barista
+  method: xpod-4pour-safe-flow
+  verified_on_hardware: false
+  target_profile: 均衡甜感与干净香气，流速稳定防溢杯的 xPod 通用基线
+  rationale: xPod 固定 15 g 粉量且杯腔较小，全程控制 3.0 mL/s 稳流注水搭配 56 格研磨与 90 RPM，确保水位安全且萃取均衡。
+notes: 仅适用于 15 g 官方可降解 xPod 胶囊滤杯。
+i18n:
+  en:
+    name: Official xPod · 15g Balanced Baseline
+    target_profile: Balanced sweetness and clean aroma with overflow-safe flow rates for xPod
+    rationale: Fixed 15 g dose with steady 3.0 mL/s flow across 4 pours prevents high slurry buildup inside the compact xPod basket.
+    notes: Specifically calibrated for official 15 g xBloom xPod capsules.

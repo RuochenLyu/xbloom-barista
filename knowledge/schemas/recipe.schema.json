@@ -1,0 +1,434 @@
+{
+  "$defs": {
+    "GrinderConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "size": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": 55,
+          "description": "Wire grind size 1..80 when enabled",
+          "title": "Size"
+        },
+        "rpm": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": 90,
+          "description": "Grinder speed 60..120 in steps of 10",
+          "title": "Rpm"
+        }
+      },
+      "title": "GrinderConfig",
+      "type": "object"
+    },
+    "PourStep": {
+      "additionalProperties": false,
+      "properties": {
+        "volume_ml": {
+          "description": "Logical pour volume in mL (1..240)",
+          "title": "Volume Ml",
+          "type": "integer"
+        },
+        "temperature": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "enum": [
+                "RT",
+                "BP"
+              ],
+              "type": "string"
+            }
+          ],
+          "description": "Discrete wire temp: 'RT', integer 40..95 °C, or 'BP'",
+          "title": "Temperature"
+        },
+        "flow_ml_s": {
+          "default": 3.0,
+          "description": "Flow rate 3.0..3.5 mL/s (step 0.1)",
+          "title": "Flow Ml S",
+          "type": "number"
+        },
+        "pattern": {
+          "default": "spiral",
+          "enum": [
+            "center",
+            "circular",
+            "spiral"
+          ],
+          "title": "Pattern",
+          "type": "string"
+        },
+        "pause_s": {
+          "default": 0,
+          "description": "Post-pour dwell/pause in seconds (0..59)",
+          "title": "Pause S",
+          "type": "integer"
+        },
+        "agitate_before": {
+          "default": false,
+          "title": "Agitate Before",
+          "type": "boolean"
+        },
+        "agitate_after": {
+          "default": false,
+          "title": "Agitate After",
+          "type": "boolean"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Label"
+        }
+      },
+      "required": [
+        "volume_ml",
+        "temperature"
+      ],
+      "title": "PourStep",
+      "type": "object"
+    },
+    "RecipeLocaleText": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Localized recipe display name",
+          "title": "Name"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Localized usage or brewing notes",
+          "title": "Notes"
+        },
+        "target_profile": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Localized flavor/body target profile",
+          "title": "Target Profile"
+        },
+        "rationale": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Localized extraction rationale",
+          "title": "Rationale"
+        }
+      },
+      "title": "RecipeLocaleText",
+      "type": "object"
+    },
+    "RecipeProvenance": {
+      "additionalProperties": false,
+      "properties": {
+        "source": {
+          "default": "agent",
+          "enum": [
+            "agent",
+            "human",
+            "archetype",
+            "curated",
+            "community",
+            "refinement"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "archetype": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Archetype"
+        },
+        "community_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Community Id"
+        },
+        "author": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Author"
+        },
+        "method": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Method"
+        },
+        "reference_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reference Url"
+        },
+        "verified_on_hardware": {
+          "default": false,
+          "title": "Verified On Hardware",
+          "type": "boolean"
+        },
+        "firmware_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Firmware Version"
+        },
+        "rationale": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rationale"
+        },
+        "target_profile": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Profile"
+        }
+      },
+      "title": "RecipeProvenance",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "id": {
+      "minLength": 1,
+      "title": "Id",
+      "type": "string"
+    },
+    "name": {
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    },
+    "parent_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Parent Id"
+    },
+    "bean_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Bean Id"
+    },
+    "device": {
+      "const": "xbloom-studio",
+      "default": "xbloom-studio",
+      "title": "Device",
+      "type": "string"
+    },
+    "dripper": {
+      "default": "omni",
+      "enum": [
+        "xpod",
+        "omni",
+        "other",
+        "tea"
+      ],
+      "title": "Dripper",
+      "type": "string"
+    },
+    "dose_g": {
+      "description": "Integer coffee dose in grams (matches 8102 wire frame)",
+      "title": "Dose G",
+      "type": "integer"
+    },
+    "ratio": {
+      "description": "Brew ratio denominator (e.g. 16.0 for 1:16)",
+      "title": "Ratio",
+      "type": "number"
+    },
+    "bypass_ml": {
+      "default": 0,
+      "description": "Bypass water in mL (must be 0 in v0.1)",
+      "title": "Bypass Ml",
+      "type": "integer"
+    },
+    "grinder": {
+      "$ref": "#/$defs/GrinderConfig"
+    },
+    "pours": {
+      "items": {
+        "$ref": "#/$defs/PourStep"
+      },
+      "maxItems": 9,
+      "minItems": 1,
+      "title": "Pours",
+      "type": "array"
+    },
+    "tags": {
+      "description": "Searchable metadata tags (process, roast, dripper, style, origin)",
+      "items": {
+        "type": "string"
+      },
+      "title": "Tags",
+      "type": "array"
+    },
+    "provenance": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RecipeProvenance"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "notes": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Notes"
+    },
+    "i18n": {
+      "additionalProperties": {
+        "$ref": "#/$defs/RecipeLocaleText"
+      },
+      "description": "Optional localized text overrides keyed by language code (e.g. 'en')",
+      "title": "I18N",
+      "type": "object"
+    }
+  },
+  "required": [
+    "id",
+    "name",
+    "dose_g",
+    "ratio",
+    "pours"
+  ],
+  "title": "Recipe",
+  "type": "object"
+}

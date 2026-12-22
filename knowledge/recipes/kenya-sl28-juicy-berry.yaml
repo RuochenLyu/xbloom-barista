@@ -1,0 +1,69 @@
+schema_version: 1
+id: recipe-kenya-sl28-juicy-berry
+name: 肯尼亚 SL28 水洗 · 饱满黑加仑酸甜型
+device: xbloom-studio
+dripper: omni
+dose_g: 15
+ratio: 16.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 53
+  rpm: 90
+pours:
+  - label: bloom
+    volume_ml: 45
+    temperature: 94
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 40
+    agitate_before: false
+    agitate_after: false
+  - label: berry-core
+    volume_ml: 75
+    temperature: 93
+    flow_ml_s: 3.2
+    pattern: spiral
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: sweet-round
+    volume_ml: 60
+    temperature: 92
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: juicy-finish
+    volume_ml: 60
+    temperature: 91
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - kenya
+  - sl28
+  - sl34
+  - washed
+  - light
+  - berry
+  - juicy
+  - omni
+  - hot
+provenance:
+  source: curated
+  author: xbloom-barista
+  method: high-extraction-sweet-acid
+  verified_on_hardware: false
+  target_profile: 多汁黑加仑、小番茄与血橙般立体果酸，同时具备扎实蔗糖甜感托底
+  rationale: 肯尼亚高密度双水洗 SL28/SL34 豆体极硬、酸质强劲，需要 94 °C 闷蒸与 53 格较细研磨充分萃出甜感以平衡明亮酸质，90 RPM 保留果汁般的饱满质地。
+notes: 适用于肯尼亚 AA/AB、卢旺达或布隆迪等高密度东非水洗豆；若觉得酸感略尖可继续调细 2 格。
+i18n:
+  en:
+    name: Kenya SL28 Washed · Juicy Blackcurrant & Sweetness
+    target_profile: Juicy blackcurrant, blood orange, and vibrant berry acidity anchored by cane-sugar sweetness
+    rationale: Dense double-washed Kenyan SL28/SL34 needs 94°C bloom and finer grind (53) to develop balancing sweetness while 90 RPM preserves syrupy juiciness.
+    notes: Ideal for Kenya AA/AB or high-altitude East African washed coffees; grind 2 steps finer if acidity feels sharp.

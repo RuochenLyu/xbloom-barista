@@ -4,20 +4,30 @@ build-backend = "hatchling.build"
 
 [project]
 name = "xbloom-barista"
-version = "0.1.0"
-description = "AI-assisted pour-over recipe designer, hardware validator, local BLE controller, knowledge base, and Agent Skill for xBloom Studio."
+version = "0.2.0"
+description = "AI-assisted pour-over recipe designer, hardware validator, local BLE controller, curated coffee knowledge base, and Agent Skill for xBloom Studio."
 readme = "README.md"
 license = { text = "MIT" }
+authors = [{ name = "RuochenLyu" }]
 requires-python = ">=3.12"
 keywords = ["xbloom", "xbloom-studio", "coffee", "pour-over", "ble", "cli", "mcp", "agent-skill"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
+    "Intended Audience :: End Users/Desktop",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Topic :: Home Automation",
+    "Topic :: Utilities",
 ]
+
+[project.urls]
+Homepage = "https://github.com/RuochenLyu/xbloom-barista"
+Repository = "https://github.com/RuochenLyu/xbloom-barista"
+Issues = "https://github.com/RuochenLyu/xbloom-barista/issues"
+Documentation = "https://github.com/RuochenLyu/xbloom-barista#readme"
 dependencies = [
     "xbloom-py==0.8.0",
     "pydantic>=2.7",
@@ -54,6 +64,9 @@ xbar-mcp = "xbloom_barista.mcp.server:main"
 [tool.hatch.build.targets.wheel]
 packages = ["src/xbloom_barista"]
 
+[tool.hatch.build.targets.wheel.force-include]
+"knowledge" = "xbloom_barista/_knowledge"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
@@ -68,5 +81,5 @@ target-version = "py312"
 line-length = 100
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B"]
-ignore = ["B008", "E501"]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+ignore = ["B008", "E501", "RUF001", "RUF002", "RUF003"]

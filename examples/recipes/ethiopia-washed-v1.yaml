@@ -44,8 +44,24 @@ pours:
     pause_s: 0
     agitate_before: false
     agitate_after: false
+tags:
+  - example
+  - ethiopia
+  - washed
+  - light
+  - omni
 provenance:
   source: agent
   archetype: archetype-washed-light-bright
-  target_profile: "Jasmine florals, juicy white peach, clean finish"
-  rationale: "12 days off roast washed Ethiopian light roast; 15g/240mL (ratio_byte=160) passes float32 commit gate cleanly."
+  author: xbloom-barista
+  method: 4-pour-temp-taper
+  verified_on_hardware: false
+  target_profile: 茉莉花香、多汁白桃与干净清爽收尾
+  rationale: 养豆 12 天的浅烘水洗埃塞示例配方；15g / 240mL（ratio_byte=160）精准通过 float32 提交门。
+notes: 用于离线测试与 H3 真机上膛验收的标准示例配方。
+i18n:
+  en:
+    name: Ethiopia Washed · Bright Floral v1
+    target_profile: Jasmine florals, juicy white peach, clean finish
+    rationale: 12 days off roast washed Ethiopian light roast; 15g/240mL (ratio_byte=160) passes float32 commit gate cleanly.
+    notes: Sample recipe for offline tests and H3 hardware arm-only verification.

@@ -28,9 +28,11 @@ async def test_end_to_end_bean_brew_tasting_refinement_and_reindex(tmp_path: Pat
     assert bean.days_off_roast() == 12
 
     ctx = journal_service.build_agent_context(cfg, bean_id=bean.id)
+    assert ctx["language"] == "zh"
     assert ctx["bean"]["days_off_roast"] == 12
     assert len(ctx["recommended_archetypes"]) >= 1
     assert "washed" in ctx["recommended_archetypes"][0]["id"]
+    assert len(ctx["recommended_recipes"]) >= 1
 
     raw_recipe = {
         "schema_version": 1,
@@ -99,6 +101,10 @@ async def test_end_to_end_bean_brew_tasting_refinement_and_reindex(tmp_path: Pat
     ref1 = journal_service.suggest_refinement(cfg, brew_id)
     assert ref1.primary_change.parameter == "grinder.size"
     assert ref1.primary_change.proposed == 53
+    assert "萃取不足" in ref1.diagnosis
+
+    ref1_en = journal_service.suggest_refinement(cfg, brew_id, lang="en")
+    assert "Under-extraction" in ref1_en.diagnosis
 
     # Case 2: Mixed sour + astringent -> DO NOT grind finer; coarsen & warn!
     journal_service.record_tasting_feedback(
@@ -115,6 +121,7 @@ async def test_end_to_end_bean_brew_tasting_refinement_and_reindex(tmp_path: Pat
     assert ref2.primary_change.parameter == "grinder.size"
     assert ref2.primary_change.proposed == 58
     assert ref2.caution is not None
+    assert "通道效应" in ref2.caution
 
     # Case 3: Wipe SQLite index and verify reindex rebuilds cleanly from canonical YAML files
     cfg.index_db.unlink()

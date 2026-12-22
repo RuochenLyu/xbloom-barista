@@ -149,10 +149,24 @@ class PourStep(StrictModel):
         return spec.temperature_to_wire(self.temperature)
 
 
+class RecipeLocaleText(StrictModel):
+    name: str | None = Field(default=None, description="Localized recipe display name")
+    notes: str | None = Field(default=None, description="Localized usage or brewing notes")
+    target_profile: str | None = Field(
+        default=None, description="Localized flavor/body target profile"
+    )
+    rationale: str | None = Field(default=None, description="Localized extraction rationale")
+
+
 class RecipeProvenance(StrictModel):
-    source: Literal["agent", "human", "archetype", "community", "refinement"] = "agent"
+    source: Literal["agent", "human", "archetype", "curated", "community", "refinement"] = "agent"
     archetype: str | None = None
     community_id: str | None = None
+    author: str | None = None
+    method: str | None = None
+    reference_url: str | None = None
+    verified_on_hardware: bool = False
+    firmware_version: str | None = None
     rationale: str | None = None
     target_profile: str | None = None
 
@@ -172,8 +186,16 @@ class Recipe(StrictModel):
     pours: list[PourStep] = Field(
         ..., min_length=spec.POUR_COUNT_MIN, max_length=spec.POUR_COUNT_MAX
     )
+    tags: list[str] = Field(
+        default_factory=list,
+        description="Searchable metadata tags (process, roast, dripper, style, origin)",
+    )
     provenance: RecipeProvenance | None = None
     notes: str | None = None
+    i18n: dict[str, RecipeLocaleText] = Field(
+        default_factory=dict,
+        description="Optional localized text overrides keyed by language code (e.g. 'en')",
+    )
 
     @field_validator("dose_g", "bypass_ml", mode="before")
     @classmethod
@@ -212,6 +234,30 @@ class Recipe(StrictModel):
         pause_time = sum(p.pause_s for p in self.pours)
         grind_time = 12 if self.grinder.enabled else 0
         return round(grind_time + pour_time + pause_time + 20)
+
+    def localized_name(self, lang: str = "zh") -> str:
+        loc = self.i18n.get(lang)
+        if loc and loc.name:
+            return loc.name
+        return self.name
+
+    def localized_notes(self, lang: str = "zh") -> str | None:
+        loc = self.i18n.get(lang)
+        if loc and loc.notes:
+            return loc.notes
+        return self.notes
+
+    def localized_target_profile(self, lang: str = "zh") -> str | None:
+        loc = self.i18n.get(lang)
+        if loc and loc.target_profile:
+            return loc.target_profile
+        return self.provenance.target_profile if self.provenance else None
+
+    def localized_rationale(self, lang: str = "zh") -> str | None:
+        loc = self.i18n.get(lang)
+        if loc and loc.rationale:
+            return loc.rationale
+        return self.provenance.rationale if self.provenance else None
 
 
 # ---------------------------------------------------------------------------

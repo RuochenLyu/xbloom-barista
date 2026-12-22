@@ -1,6 +1,6 @@
 schema_version: 1
 id: archetype-washed-light-bright
-name: 水洗浅烘 · 明亮花果型 (Washed Light Bright)
+name: 水洗浅烘 · 明亮花果型
 device: xbloom-studio
 dripper: omni
 dose_g: 15
@@ -43,8 +43,24 @@ pours:
     pause_s: 0
     agitate_before: false
     agitate_after: false
+tags:
+  - washed
+  - light
+  - omni
+  - hot
+  - floral
+  - clarity
 provenance:
   source: archetype
-  target_profile: "Clean florals, bright citrus/stone-fruit acidity, crisp tea-like finish"
-  rationale: "High thermal energy up front for dense light washed beans, 100 RPM for clarity, gentle descending temperature tail to prevent astringency."
-notes: "Default starter for light-roast washed Ethiopia, Kenya, Panama Geisha, or high-altitude Colombia."
+  author: xbloom-barista
+  method: 4-pour-temp-taper
+  verified_on_hardware: false
+  target_profile: 干净白花香气、明亮柑橘与核果酸质、清澈茶感收尾
+  rationale: 浅烘高密度水洗豆前段采用 93 °C 充足热能与 100 RPM 提升清澈度，后段温和降温并以中心注水收尾避免涩感。
+notes: 适用于浅烘水洗埃塞俄比亚、肯尼亚、巴拿马瑰夏或高海拔哥伦比亚等经典花果豆。
+i18n:
+  en:
+    name: Washed Light · Bright Floral & Clarity
+    target_profile: Clean florals, bright citrus/stone-fruit acidity, crisp tea-like finish
+    rationale: High thermal energy up front for dense light washed beans, 100 RPM for clarity, gentle descending temperature tail to prevent astringency.
+    notes: Default starter for light-roast washed Ethiopia, Kenya, Panama Geisha, or high-altitude Colombia.

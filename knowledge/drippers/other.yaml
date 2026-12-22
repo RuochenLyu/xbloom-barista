@@ -1,4 +1,4 @@
-name: Third-Party Dripper (V60 / Origami / Kalita)
+name: 第三方滤杯（V60 / 折纸 Origami / Kalita）
 dripper_id: other
 api_cup_type: 3
 dose_g_range: [5, 25]
@@ -6,9 +6,18 @@ recommended_dose_g: [15, 20]
 cup_weight_range_g: [80.0, 200.0]
 geometry: conical_or_flat_third_party
 description: >-
-  Third-party drippers such as Hario V60, Origami, or Kalita Wave placed on the
-  xBloom Studio universal dripper dock.
+  搭配 xBloom Studio 通用滤杯底座使用的第三方手冲滤杯，如 Hario V60、Origami 折纸或 Kalita 蛋糕杯。
 tuning_notes:
-  - "Conical drippers (V60 / Origami with cone filter) drain faster than Omni; start 2–4 steps finer (e.g. 48–54 for light washed)."
-  - "Spiral pattern works well for main pours on V60; finish with center pour to avoid washing high-and-dry grounds down the wall."
-  - "Keep total water <= 500 mL in tank mode."
+  - "锥形滤杯（V60 / 折纸配锥形滤纸）下水速度快于 Omni，建议较 Omni 起点调细 2–4 格（浅烘水洗约 48–54 格）。"
+  - "V60 主段适合 spiral 螺旋注水，尾段切换 center 中心注水可避免冲刷滤壁高粉墙。"
+  - "水箱模式下大粉量配方仍须保证总水量 <= 500 mL。"
+i18n:
+  en:
+    name: Third-Party Dripper (V60 / Origami / Kalita)
+    description: >-
+      Third-party drippers such as Hario V60, Origami, or Kalita Wave placed on the
+      xBloom Studio universal dripper dock.
+    tuning_notes:
+      - "Conical drippers (V60 / Origami with cone filter) drain faster than Omni; start 2–4 steps finer (e.g. 48–54 for light washed)."
+      - "Spiral pattern works well for main pours on V60; finish with center pour to avoid washing high-and-dry grounds down the wall."
+      - "Keep total water <= 500 mL in tank mode."

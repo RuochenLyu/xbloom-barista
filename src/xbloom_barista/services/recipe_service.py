@@ -105,11 +105,11 @@ def scale_recipe(
         data["dose_g"] = int(dose_g)
     if ratio is not None:
         data["ratio"] = round(float(ratio), 1)
-    target_approx = int(round(data["dose_g"] * data["ratio"]))
+    target_approx = round(data["dose_g"] * data["ratio"])
     orig_total = sum(p["volume_ml"] for p in data["pours"])
     if orig_total > 0:
         for p in data["pours"]:
-            p["volume_ml"] = max(1, int(round(p["volume_ml"] * target_approx / orig_total)))
+            p["volume_ml"] = max(1, round(p["volume_ml"] * target_approx / orig_total))
     candidate = Recipe.model_validate(data)
     return normalize_recipe(candidate, water_source=water_source)
 

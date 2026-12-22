@@ -193,15 +193,18 @@ class SimTransport:
             return
 
         # Config/recipe frames require Pro mode (otherwise silently dropped)
-        if pf.opcode in (
-            spec.CMD_BYPASS_DOSE,
-            spec.CMD_SET_CUP,
-            spec.CMD_RECIPE_GRIND,
-            spec.CMD_RECIPE_NO_GRIND,
-            spec.CMD_SLOT_RECIPE_SEND,
+        if (
+            pf.opcode
+            in (
+                spec.CMD_BYPASS_DOSE,
+                spec.CMD_SET_CUP,
+                spec.CMD_RECIPE_GRIND,
+                spec.CMD_RECIPE_NO_GRIND,
+                spec.CMD_SLOT_RECIPE_SEND,
+            )
+            and self.state.mode != "pro"
         ):
-            if self.state.mode != "pro":
-                return
+            return
 
         if "busy" in self.faults and pf.opcode in (
             spec.CMD_RECIPE_GRIND,
@@ -235,16 +238,16 @@ class SimTransport:
             # Independent firmware grind-size commit gate check:
             # If 8102 missing OR float32 gate fails OR stale-grind fault injected,
             # firmware STILL sends ACK but silently retains previous grind_size_current!
-            if pf.opcode == spec.CMD_RECIPE_GRIND and "stale-grind" not in self.faults:
-                if self.state.last_dose_8102 is not None:
-                    gate_target = inspector.firmware_gate_target_ml(
-                        decoded["ratio_byte"], self.state.last_dose_8102
-                    )
-                    if (
-                        gate_target == decoded["wire_total_ml"]
-                        and 1 <= decoded["grinder_byte"] <= 80
-                    ):
-                        self.state.grind_size_current = decoded["grinder_byte"]
+            if (
+                pf.opcode == spec.CMD_RECIPE_GRIND
+                and "stale-grind" not in self.faults
+                and self.state.last_dose_8102 is not None
+            ):
+                gate_target = inspector.firmware_gate_target_ml(
+                    decoded["ratio_byte"], self.state.last_dose_8102
+                )
+                if gate_target == decoded["wire_total_ml"] and 1 <= decoded["grinder_byte"] <= 80:
+                    self.state.grind_size_current = decoded["grinder_byte"]
 
             await self._send_frame(self._build_ack_frame(pf.opcode))
             return

@@ -1,6 +1,6 @@
 schema_version: 1
 id: archetype-natural-fruity-sweet
-name: 日晒果香 · 甜感饱满型 (Natural Fruity Sweet)
+name: 日晒果香 · 甜感饱满型
 device: xbloom-studio
 dripper: omni
 dose_g: 15
@@ -43,8 +43,25 @@ pours:
     pause_s: 0
     agitate_before: false
     agitate_after: false
+tags:
+  - natural
+  - light
+  - light-medium
+  - omni
+  - hot
+  - fruity
+  - sweet
 provenance:
   source: archetype
-  target_profile: "Juicy berry/tropical sweetness, rounded body, clean aftertaste without ferment harshness"
-  rationale: "Slightly coarser grind (58) and cooler temp (89–91°C) counterbalance higher natural-process solubility and fines."
-notes: "Ideal starter for natural Ethiopia Guji/Yirgacheffe, Brazil specialty naturals, and fruity Costa Rica."
+  author: xbloom-barista
+  method: 4-pour-gentle-circular
+  verified_on_hardware: false
+  target_profile: 多汁莓果与热带水果甜感、圆润醇厚度、干净无发酵杂苦余韵
+  rationale: 日晒豆溶解度偏高且细粉略多，将研磨适度调粗至 58、水温降至 89–91 °C，并以 80 RPM 兼顾甜感与干净度。
+notes: 适用于埃塞古吉/耶加日晒、巴西精品日晒或果香突出的哥斯达黎加日晒豆。
+i18n:
+  en:
+    name: Natural Fruity · Sweet & Rounded
+    target_profile: Juicy berry/tropical sweetness, rounded body, clean aftertaste without ferment harshness
+    rationale: Slightly coarser grind (58) and cooler temp (89–91°C) counterbalance higher natural-process solubility and fines.
+    notes: Ideal starter for natural Ethiopia Guji/Yirgacheffe, Brazil specialty naturals, and fruity Costa Rica.

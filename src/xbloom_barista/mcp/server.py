@@ -12,6 +12,7 @@ import sys
 from typing import Any
 
 from ..config import load_config
+from ..i18n import resolve_lang
 from ..knowledge_base.loader import KnowledgeBase
 from ..services import brew_service, journal_service, recipe_service
 
@@ -27,13 +28,15 @@ def build_mcp_server() -> Any:
     mcp = FastMCP("xbloom-barista")
 
     @mcp.tool()
-    def doctor() -> str:
-        """Check local environment, BLE readiness, transport mode, and unverified hardware flags."""
-        return json.dumps(brew_service.run_doctor(load_config()), ensure_ascii=False, indent=2)
+    def doctor(lang: str | None = None) -> str:
+        """检查本地环境、BLE 可用性、传输模式与待验收硬件能力 / Check environment & BLE readiness."""
+        cfg = load_config()
+        eff_lang = resolve_lang(lang, cfg.language)
+        return json.dumps(brew_service.run_doctor(cfg, lang=eff_lang), ensure_ascii=False, indent=2)
 
     @mcp.tool()
     async def device_status(transport: str | None = None) -> str:
-        """Read xBloom Studio status (mode, firmware, water status, current grind size)."""
+        """读取 xBloom Studio 当前状态（模式、固件、水量、研磨度）/ Read machine status."""
         cfg = load_config()
         kind, simulated, info = await brew_service.get_device_info(cfg, cli_transport=transport)
         return json.dumps(
@@ -44,7 +47,7 @@ def build_mcp_server() -> Any:
 
     @mcp.tool()
     def recipe_validate(recipe_yaml: str) -> str:
-        """Run 4-layer offline hardware validation and float32 grind commit gate check."""
+        """执行 4 层离线硬件校验与 float32 研磨提交门验证 / Run 4-layer offline validation."""
         cfg = load_config()
         raw = recipe_service.parse_recipe_text(recipe_yaml)
         recipe, report = recipe_service.validate_from_raw(raw, water_source=cfg.water_source)
@@ -60,7 +63,7 @@ def build_mcp_server() -> Any:
 
     @mcp.tool()
     def recipe_normalize(recipe_yaml: str) -> str:
-        """Explicitly align pour volumes and ratio onto the firmware float32 commit gate."""
+        """显式对齐注水量与粉水比以满足固件 float32 提交门 / Align recipe onto float32 commit gate."""
         cfg = load_config()
         raw = recipe_service.parse_recipe_text(recipe_yaml)
         normalized, adjustments, report = recipe_service.normalize_from_raw(
@@ -81,12 +84,18 @@ def build_mcp_server() -> Any:
         recipe_yaml: str,
         transport: str | None = None,
         auto_switch_pro: bool = False,
+        lang: str | None = None,
     ) -> str:
-        """Arm/load a validated recipe onto xBloom Studio (NEVER starts hot water; user confirms on machine)."""
+        """向 xBloom Studio 推送仅上膛配方（永不自动启动热水，需机身物理确认）/ Arm-only recipe load."""
         cfg = load_config()
+        eff_lang = resolve_lang(lang, cfg.language)
         raw = recipe_service.parse_recipe_text(recipe_yaml)
         kind, simulated, result = await brew_service.load_recipe_to_device(
-            cfg, raw, cli_transport=transport, auto_switch_pro=auto_switch_pro
+            cfg,
+            raw,
+            cli_transport=transport,
+            auto_switch_pro=auto_switch_pro,
+            lang=eff_lang,
         )
         return json.dumps(
             {"transport": kind, "simulated": simulated, "data": result},
@@ -95,15 +104,59 @@ def build_mcp_server() -> Any:
         )
 
     @mcp.tool()
-    def get_brew_context(bean_id: str | None = None, iced: bool = False) -> str:
-        """Fetch bean details, past brew history, similar high-rated cups, archetypes, and device bounds."""
-        ctx = journal_service.build_agent_context(load_config(), bean_id=bean_id, iced=iced)
+    def get_brew_context(
+        bean_id: str | None = None, iced: bool = False, lang: str | None = None
+    ) -> str:
+        """获取豆子信息、历史冲煮、高分相似杯、推荐原型/方案与硬件约束 / Assemble AI barista context."""
+        cfg = load_config()
+        eff_lang = resolve_lang(lang, cfg.language)
+        ctx = journal_service.build_agent_context(cfg, bean_id=bean_id, iced=iced, lang=eff_lang)
         return json.dumps(ctx, ensure_ascii=False, indent=2)
 
     @mcp.tool()
-    def kb_search(query: str) -> str:
-        """Search the shared xBloom Studio coffee extraction knowledge base."""
-        return json.dumps({"hits": KnowledgeBase().search(query)}, ensure_ascii=False, indent=2)
+    def kb_search(query: str, lang: str | None = None) -> str:
+        """检索中英文双语 xBloom Studio 咖啡知识库与冲煮方案 / Search bilingual coffee knowledge base."""
+        cfg = load_config()
+        eff_lang = resolve_lang(lang, cfg.language)
+        return json.dumps(
+            {"hits": KnowledgeBase().search(query, lang=eff_lang)}, ensure_ascii=False, indent=2
+        )
+
+    @mcp.tool()
+    def kb_list_recipes(lang: str | None = None) -> str:
+        """列出知识库中经过 CI 校验的精选冲煮方案与通用原型 / List curated brew recipes & archetypes."""
+        cfg = load_config()
+        eff_lang = resolve_lang(lang, cfg.language)
+        kb = KnowledgeBase()
+        return json.dumps(
+            {
+                "lang": eff_lang,
+                "archetypes": [
+                    {
+                        "id": r.id,
+                        "name": r.localized_name(eff_lang),
+                        "dripper": r.dripper,
+                        "dose_g": r.dose_g,
+                        "ratio": r.ratio,
+                        "tags": r.tags,
+                    }
+                    for r in kb.list_archetypes()
+                ],
+                "recipes": [
+                    {
+                        "id": r.id,
+                        "name": r.localized_name(eff_lang),
+                        "dripper": r.dripper,
+                        "dose_g": r.dose_g,
+                        "ratio": r.ratio,
+                        "tags": r.tags,
+                    }
+                    for r in kb.list_recipes()
+                ],
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
 
     @mcp.tool()
     def journal_feedback(
@@ -116,7 +169,7 @@ def build_mcp_server() -> Any:
         body: int = 0,
         defects: list[str] | None = None,
     ) -> str:
-        """Record tasting feedback for a brew and return the updated brew record."""
+        """记录一杯手冲的品鉴反馈并更新日志 / Record structured tasting feedback for a brew."""
         updated = journal_service.record_tasting_feedback(
             load_config(),
             brew_id,
@@ -135,9 +188,11 @@ def build_mcp_server() -> Any:
         return json.dumps(updated.model_dump(mode="json"), ensure_ascii=False, indent=2)
 
     @mcp.tool()
-    def suggest_refinement(brew_id: str) -> str:
-        """Run the deterministic single-variable refinement engine on a tasted brew."""
-        suggestion = journal_service.suggest_refinement(load_config(), brew_id)
+    def suggest_refinement(brew_id: str, lang: str | None = None) -> str:
+        """基于品鉴记录运行确定性单变量微调引擎 / Run deterministic single-variable refinement."""
+        cfg = load_config()
+        eff_lang = resolve_lang(lang, cfg.language)
+        suggestion = journal_service.suggest_refinement(cfg, brew_id, lang=eff_lang)
         return json.dumps(suggestion.model_dump(mode="json"), ensure_ascii=False, indent=2)
 
     return mcp

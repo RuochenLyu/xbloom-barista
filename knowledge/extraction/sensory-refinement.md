@@ -1,16 +1,18 @@
-# Sensory Diagnosis & Single-Variable Refinement Guide
+# 感官诊断与单变量微调矩阵
 
-Change **one primary variable per cup** (or at most two tightly coupled ones when scaling ratio), keeping step sizes bounded:
-- Grind size: `±2–4` steps
-- Water temperature: `±1–2 °C`
-- RPM: `±10`
-- Ratio: `±1.0` (always re-run `xbar recipe scale` or `normalize` to preserve the float32 commit gate!)
+简体中文 | [English](../en/extraction/sensory-refinement.md)
 
-| Sensory Signal | Likely Cause | First Lever | Alternative Lever |
+下一杯迭代请坚持**每次只调整 1 个核心变量**（调整粉水比时同步缩放注水量），并将步长控制在安全边界内：
+- 研磨度：`±2–4` 格
+- 水温：`±1–2 °C`
+- 转速：`±10 RPM`
+- 粉水比：`±1.0`（务必通过 `xbar recipe scale` 或 `xbar recipe normalize` 重新对齐 `float32` 提交门！）
+
+| 感官信号 | 可能原因 | 首选调整杠杆 | 备选调整杠杆 |
 |---|---|---|---|
-| Sharp/sour acidity, hollow sweetness, fast drawdown | Under-extraction | Grind **-3 steps** finer | Raise Pour 1–2 temp **+2 °C** |
-| Bitter, dry/astringent finish, slow drawdown | Over-extraction | Grind **+3 steps** coarser | Drop final pour temp **-2 °C** |
-| **Both sour AND bitter/astringent** | Channeling / uneven extraction | Grind **+2 steps** coarser & calm pours (do NOT go finer!) | Switch final pour to `center`, disable agitation |
-| Muddy / muted clarity | Excess agitation or fines migration | Raise RPM **+10** or disable agitation | Switch late pours to `center` |
-| Watery / thin body (flavor balanced) | Low TDS / long ratio | Tighten ratio **-1.0** (e.g. 1:16 → 1:15) | Lower RPM **-10** |
-| Too intense / heavy (flavor balanced) | High TDS / tight ratio | Lengthen ratio **+1.0** (e.g. 1:15 → 1:16) | Raise RPM **+10** |
+| 尖酸刺口、甜感空洞、下水偏快 | 萃取不足（Under-extraction） | 研磨调细 **-3 格** | 第 1–2 段水温 **+2 °C** |
+| 发苦、尾韵干涩锁喉、下水过慢 | 过度萃取（Over-extraction） | 研磨调粗 **+3 格** | 尾段水温 **-2 °C** |
+| **又酸又苦/又涩并存** | 通道效应 / 萃取不均 | 研磨调粗 **+2 格** 并降低搅动（**切勿调细！**） | 尾段改为 `center` 并关闭震动 |
+| 浑浊发闷、层次糊 | 搅动过多或细粉迁移 | 提高转速 **+10 RPM** 或关闭震动 | 后段改为 `center` 柔和注水 |
+| 味道平衡但偏淡/水感重 | 浓度（TDS）偏低、粉水比偏长 | 收紧粉水比 **-1.0**（如 1:16 → 1:15） | 降低转速 **-10 RPM** |
+| 味道平衡但太浓/压迫感强 | 浓度（TDS）偏高、粉水比偏短 | 拉长粉水比 **+1.0**（如 1:15 → 1:16） | 提高转速 **+10 RPM** |

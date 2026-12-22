@@ -1,0 +1,69 @@
+schema_version: 1
+id: recipe-colombia-pink-bourbon-juicy
+name: 哥伦比亚粉红波旁 · 柑橘焦糖平衡型
+device: xbloom-studio
+dripper: omni
+dose_g: 16
+ratio: 15.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 56
+  rpm: 90
+pours:
+  - label: bloom
+    volume_ml: 48
+    temperature: 92
+    flow_ml_s: 3.0
+    pattern: spiral
+    pause_s: 35
+    agitate_before: false
+    agitate_after: false
+  - label: sweet-core
+    volume_ml: 64
+    temperature: 92
+    flow_ml_s: 3.2
+    pattern: spiral
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: juicy-mid
+    volume_ml: 68
+    temperature: 91
+    flow_ml_s: 3.1
+    pattern: circular
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: clean-finish
+    volume_ml: 60
+    temperature: 90
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - colombia
+  - pink-bourbon
+  - washed
+  - honey
+  - light-medium
+  - citrus
+  - sweet
+  - omni
+  - hot
+provenance:
+  source: curated
+  author: xbloom-barista
+  method: 16g-1to15-juicy-balance
+  verified_on_hardware: false
+  target_profile: 粉红葡萄柚、甜橙、焦糖甜感与饱满圆润的中段口感
+  rationale: 16 g / 1:15（240 mL）搭配 3× 闷蒸（48 mL）与 90–92 °C 阶梯降温，充分展现粉红波旁标志性的高甜果汁感与干净收尾。
+notes: 适用于哥伦比亚慧兰/考卡水洗或蜜处理粉红波旁、卡杜拉等甜感型拉美豆。
+i18n:
+  en:
+    name: Colombia Pink Bourbon · Juicy Citrus & Caramel
+    target_profile: Pink grapefruit, sweet orange, caramel sweetness, and plush juicy mouthfeel
+    rationale: 16 g at 1:15 (240 mL) with a 3x bloom (48 mL) and 90–92°C taper highlights Pink Bourbon's trademark sweetness and crisp citrus lift.
+    notes: Great for washed or honey Colombian Pink Bourbon and sweet Latin American specialty lots.

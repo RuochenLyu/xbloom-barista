@@ -1,0 +1,58 @@
+schema_version: 1
+id: archetype-decaf-gentle-sweet
+name: 低因豆 · 温和低涩甜感型
+device: xbloom-studio
+dripper: omni
+dose_g: 15
+ratio: 15.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 62
+  rpm: 70
+pours:
+  - label: bloom
+    volume_ml: 45
+    temperature: 88
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 30
+    agitate_before: false
+    agitate_after: false
+  - label: gentle-mid
+    volume_ml: 95
+    temperature: 87
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: soft-finish
+    volume_ml: 85
+    temperature: 86
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - decaf
+  - medium
+  - omni
+  - hot
+  - gentle
+  - sweet
+provenance:
+  source: archetype
+  author: xbloom-barista
+  method: 3-pour-decaf-control
+  verified_on_hardware: false
+  target_profile: 圆润焦糖、可可与柔和果甜，避免低因豆常见的阻塞发涩与木质杂味
+  rationale: 甘蔗/瑞士水洗等脱因豆细胞结构更疏松且细粉比例高、极易堵水过萃；采用 62 格偏粗研磨、86–88 °C 温和降温与 3 段低搅动注水。
+notes: 适用于哥伦比亚甘蔗低因（EA Decaf）或瑞士水洗低因豆，适合晚间无负担饮用。
+i18n:
+  en:
+    name: Decaf · Gentle Sweet & Low-Astringency
+    target_profile: Rounded caramel, cocoa, and soft fruit sweetness without clogging or woody astringency
+    rationale: Decaffeinated beans are fragile, produce more fines, and over-extract quickly; coarser grind (62), 86–88°C, and 3 calm pours keep drawdown smooth.
+    notes: Ideal starter for Colombian sugarcane (EA) or Swiss Water decaf coffees.

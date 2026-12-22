@@ -104,9 +104,10 @@ class DeviceSession:
                 )
 
         self.state.link = LinkState.READY
-        if self.state.serial or self.state.fw_version or self.state.mode:
-            if self.state.brew == BrewState.UNKNOWN:
-                self.state.brew = BrewState.IDLE
+        if (
+            self.state.serial or self.state.fw_version or self.state.mode
+        ) and self.state.brew == BrewState.UNKNOWN:
+            self.state.brew = BrewState.IDLE
         return self._device
 
     async def close(self) -> None:

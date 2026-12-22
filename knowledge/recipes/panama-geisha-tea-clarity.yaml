@@ -1,0 +1,70 @@
+schema_version: 1
+id: recipe-panama-geisha-tea-clarity
+name: 巴拿马水洗瑰夏 · 120 RPM 清澈茶感型
+device: xbloom-studio
+dripper: omni
+dose_g: 15
+ratio: 16.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 55
+  rpm: 120
+pours:
+  - label: delicate-bloom
+    volume_ml: 40
+    temperature: 93
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 35
+    agitate_before: false
+    agitate_after: false
+  - label: aroma-open
+    volume_ml: 70
+    temperature: 93
+    flow_ml_s: 3.1
+    pattern: spiral
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: citrus-sweet
+    volume_ml: 70
+    temperature: 92
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: silky-tea-tail
+    volume_ml: 60
+    temperature: 90
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - panama
+  - geisha
+  - gesha
+  - washed
+  - ultra-light
+  - light
+  - clarity
+  - tea-like
+  - omni
+  - hot
+provenance:
+  source: curated
+  author: xbloom-barista
+  method: high-rpm-clarity-4pour
+  verified_on_hardware: false
+  target_profile: 橙花、香柠檬、蜂蜜与高山乌龙般的清澈茶感，余韵绵长干净
+  rationale: 利用 xBloom Studio 最高 120 RPM 减少低速细粉干扰，突出瑰夏标志性的通透花香与细腻酸甜；尾段降 2 °C 至 90 °C 保持丝滑茶韵。
+notes: 适用于巴拿马波奎特/沃肯水洗瑰夏、哥伦比亚水洗瑰夏等高花香浅烘/极浅烘豆款。
+i18n:
+  en:
+    name: Panama Washed Geisha · 120 RPM Tea-Like Clarity
+    target_profile: Orange blossom, bergamot, honey sweetness, and crystalline oolong-like clarity
+    rationale: Uses xBloom Studio's top 120 RPM setting to maximize clarity and aromatics, finishing at 90°C center pour for a silky tea-like tail.
+    notes: Tailored for light / ultra-light washed Panama or Colombia Geisha lots.

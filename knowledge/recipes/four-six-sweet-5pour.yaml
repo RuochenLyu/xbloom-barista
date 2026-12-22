@@ -1,0 +1,76 @@
+schema_version: 1
+id: recipe-four-six-sweet-5pour
+name: 4:6 改良法 · 甜感优先五段式
+device: xbloom-studio
+dripper: omni
+dose_g: 15
+ratio: 15.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 58
+  rpm: 80
+pours:
+  - label: phase1-sweet-bloom
+    volume_ml: 35
+    temperature: 92
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 40
+    agitate_before: false
+    agitate_after: false
+  - label: phase1-sweet-balance
+    volume_ml: 55
+    temperature: 92
+    flow_ml_s: 3.0
+    pattern: spiral
+    pause_s: 30
+    agitate_before: false
+    agitate_after: false
+  - label: phase2-strength-1
+    volume_ml: 45
+    temperature: 91
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 25
+    agitate_before: false
+    agitate_after: false
+  - label: phase2-strength-2
+    volume_ml: 45
+    temperature: 90
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 25
+    agitate_before: false
+    agitate_after: false
+  - label: phase2-strength-3
+    volume_ml: 45
+    temperature: 89
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - four-six
+  - 4-6
+  - sweet
+  - light-medium
+  - medium
+  - omni
+  - hot
+  - five-pour
+provenance:
+  source: curated
+  author: xbloom-barista (inspired by Tetsu Kasuya 4:6 method)
+  method: four-six-5pour
+  verified_on_hardware: false
+  target_profile: 饱满圆润的甜感、柔和果酸与层次分明的扎实口感
+  rationale: 前 40%（90 mL）采用 35 + 55 mL 短前长后配比突出甜感，后 60%（135 mL）分为三段 45 mL 脉冲拉升醇厚度，配合 58 格略粗研磨与阶梯降温防止五段过萃。
+notes: 若偏好更明亮酸质，可将前两段互换为 55 + 35 mL（总水量保持 225 mL 不变即可直接通过提交门）。
+i18n:
+  en:
+    name: 4:6 Method Adapted · Sweet 5-Pour
+    target_profile: Prominent rounded sweetness, mellow acidity, and structured full body
+    rationale: First 40% (90 mL) splits 35 + 55 mL to bias toward sweetness; remaining 60% (135 mL) divides into three 45 mL pulses for strength, paired with coarser grind (58) and gentle temperature taper.
+    notes: For brighter acidity, swap the first two pours to 55 + 35 mL (total remains 225 mL, keeping the float32 commit gate intact).

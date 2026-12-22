@@ -194,8 +194,6 @@ async def test_three_slot_preset_sync_requires_confirm_hash(tmp_path: Path) -> N
 
 def test_device_mutex_blocks_concurrent_holder(tmp_path: Path) -> None:
     lock = tmp_path / "ble.lock"
-    with device_mutex(lock):
-        with pytest.raises(XBarError) as exc:
-            with device_mutex(lock):
-                pass
-        assert exc.value.code == ErrorCode.E_DEVICE_LOCKED
+    with device_mutex(lock), pytest.raises(XBarError) as exc, device_mutex(lock):
+        pass
+    assert exc.value.code == ErrorCode.E_DEVICE_LOCKED

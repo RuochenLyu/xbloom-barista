@@ -22,11 +22,11 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 def test_all_knowledge_archetypes_recipes_and_examples_pass_l1_to_l4_validation() -> None:
     archetype_files = sorted((REPO_ROOT / "knowledge/archetypes").glob("*.yaml"))
-    recipe_files = sorted((REPO_ROOT / "knowledge/recipes").glob("*.yaml"))
+    recipe_files = sorted((REPO_ROOT / "knowledge/recipes").rglob("*.yaml"))
     example_files = sorted((REPO_ROOT / "examples/recipes").glob("*.yaml"))
 
     assert len(archetype_files) >= 10
-    assert len(recipe_files) >= 6
+    assert len(recipe_files) >= 31
     assert len(example_files) >= 1
 
     seen_ids: set[str] = set()
@@ -43,7 +43,7 @@ def test_all_knowledge_archetypes_recipes_and_examples_pass_l1_to_l4_validation(
         assert plan.contains_start_opcode is False
 
         # Every curated knowledge recipe/archetype must carry bilingual metadata & tags
-        if path.parent.name in ("archetypes", "recipes"):
+        if path.is_relative_to(REPO_ROOT / "knowledge"):
             assert len(recipe.tags) >= 2, f"{path.name} must define searchable tags"
             assert recipe.provenance is not None, f"{path.name} missing provenance"
             assert recipe.provenance.target_profile, f"{path.name} missing target_profile"
@@ -101,7 +101,7 @@ def test_bilingual_knowledge_base_search_show_and_mirrors() -> None:
     for zh_rel, en_rel in [
         ("README.md", "README.en.md"),
         ("docs/architecture.md", "docs/en/architecture.md"),
-        ("docs/home-mac-verification.md", "docs/en/home-mac-verification.md"),
+        ("docs/hardware-verification.md", "docs/en/hardware-verification.md"),
         ("CONTRIBUTING.md", "docs/en/contributing.md"),
         ("SECURITY.md", "docs/en/security.md"),
     ]:
@@ -125,6 +125,74 @@ def test_agent_skill_frontmatter_and_reference_links_exist() -> None:
     for rel_target in re.findall(r"\]\((\./[^)]+)\)", text):
         resolved = (skill_dir / rel_target).resolve()
         assert resolved.is_file(), f"Broken skill reference link: {rel_target}"
+
+
+def test_recipe_filtering_user_preferences_and_community_converter() -> None:
+    from xbloom_barista.services.community_service import convert_community_detail_to_recipe
+
+    kb = KnowledgeBase(REPO_ROOT / "knowledge")
+
+    # Filter 1:17 5-pour curated recipes
+    r_17_5 = kb.list_recipes(ratio=17.0, pours=5)
+    assert len(r_17_5) >= 5
+    assert all(r.ratio == 17.0 and len(r.pours) == 5 for r in r_17_5)
+
+    # Filter iced group
+    iced = kb.list_recipes(group="iced")
+    assert len(iced) >= 5
+
+    # User preference (1:17, 5 pours) boosts matching curated recipes to top
+    recs = kb.recommend_recipes(
+        process="Washed",
+        roast_level="light",
+        dripper="omni",
+        preferred_ratio=17.0,
+        preferred_pours=5,
+    )
+    assert recs[0]["ratio"] == 17.0
+    assert recs[0]["pour_count"] == 5
+
+    # Community hub detail conversion: maps cloud API patterns (1=center, 2=spiral, 3=circular)
+    # and snaps invalid temp 96 -> 95 while passing float32 commit gate
+    sample_hub_detail = {
+        "id": 1065,
+        "name": "1:17 Brian",
+        "author": "xBloom",
+        "official": True,
+        "cup_type": 2,
+        "dose_g": 15.0,
+        "water_ratio": 17.0,
+        "grinder_size": 54.0,
+        "rpm": 120,
+        "origin": ["Ethiopia"],
+        "process": ["Washed"],
+        "roast": "Light",
+        "flavor": ["Jasmine", "Peach"],
+        "share_url": "https://share-h5.xbloom.com/?id=example",
+        "pours": [
+            {"name": "Bloom", "volume_ml": 60, "temperature_c": 96, "pattern": 3, "pause_s": 40},
+            {"name": "P2", "volume_ml": 50, "temperature_c": 95, "pattern": 3, "pause_s": 20},
+            {"name": "P3", "volume_ml": 50, "temperature_c": 95, "pattern": 2, "pause_s": 20},
+            {"name": "P4", "volume_ml": 45, "temperature_c": 94, "pattern": 1, "pause_s": 15},
+            {"name": "P5", "volume_ml": 50, "temperature_c": 94, "pattern": 3, "pause_s": 0},
+        ],
+    }
+    converted, conv_notes = convert_community_detail_to_recipe(sample_hub_detail)
+    assert converted.dripper == "omni"
+    assert converted.dose_g == 15
+    assert converted.ratio == 17.0
+    assert [p.pattern for p in converted.pours] == [
+        "circular",
+        "circular",
+        "spiral",
+        "center",
+        "circular",
+    ]
+    assert converted.pours[0].temperature == 95  # 96 snapped safely into wire domain
+    assert any("96 -> 95" in n for n in conv_notes)
+    compiled, plan = compile_recipe(converted)
+    assert compiled.commit_gate_passed is True
+    assert plan.contains_start_opcode is False
 
 
 def test_architecture_protocol_isolation_invariants() -> None:

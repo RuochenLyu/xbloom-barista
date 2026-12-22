@@ -15,5 +15,5 @@ This repository builds `xbloom-barista` (`xbar` CLI + `xbar-mcp` optional stdio 
 - Format check: `.venv/bin/ruff format --check src tests`
 - Lint: `.venv/bin/ruff check src tests`
 - Run offline tests: `.venv/bin/pytest`
-- Validate a recipe: `.venv/bin/xbar recipe validate knowledge/recipes/four-six-sweet-5pour.yaml --json`
+- Validate a recipe: `.venv/bin/xbar recipe validate knowledge/recipes/methods/ratio-1-17-five-pour-balanced.yaml --json`
 - Regenerate recipe JSON schema: `.venv/bin/xbar recipe schema > knowledge/schemas/recipe.schema.json`

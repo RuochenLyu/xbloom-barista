@@ -1,0 +1,70 @@
+schema_version: 1
+id: recipe-costa-rica-honey-caramel
+name: 哥斯达黎加红 / 黑蜜处理 · 焦糖坚果四段式
+device: xbloom-studio
+dripper: omni
+dose_g: 15
+ratio: 15.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 58
+  rpm: 80
+pours:
+  - label: bloom
+    volume_ml: 45
+    temperature: 91
+    flow_ml_s: 3.0
+    pattern: spiral
+    pause_s: 35
+    agitate_before: false
+    agitate_after: false
+  - label: honey-core
+    volume_ml: 60
+    temperature: 91
+    flow_ml_s: 3.1
+    pattern: spiral
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: caramel-body
+    volume_ml: 60
+    temperature: 90
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: silky-finish
+    volume_ml: 60
+    temperature: 88
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - costa-rica
+  - honey
+  - red-honey
+  - black-honey
+  - light-medium
+  - medium
+  - 1-15
+  - caramel
+  - omni
+  - hot
+provenance:
+  source: curated
+  author: xbloom-barista
+  method: 1-15-honey-four-pour
+  verified_on_hardware: false
+  target_profile: 浓郁焦糖、杏桃蜜饯、烤杏仁甜香与顺滑奶油质感
+  rationale: 红/黑蜜处理保留较多果胶层、甜度极高但易略显闷腻；1:15（225mL）搭配 80 RPM 与 91→88°C 温柔降温，既放大蜂蜜焦糖甜又保证尾段干净。
+notes: 适用于哥斯达黎加塔拉珠（音乐家系列等）、危地马拉或洪都拉斯蜜处理中浅烘豆。
+i18n:
+  en:
+    name: Costa Rica Red/Black Honey · Caramel & Stone Fruit 4-Pour
+    target_profile: Rich caramel, dried apricot, toasted almond sweetness, and creamy medium body
+    rationale: Mucilage-rich honey lots extract sweetly at 1:15 (225 mL) with 80 RPM and a 91→88°C taper that prevents syrupy muddiness.
+    notes: Great for Costa Rica Tarrazu red/black honey and sweet Central American medium-light coffees.

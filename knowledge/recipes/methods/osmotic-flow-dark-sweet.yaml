@@ -1,0 +1,60 @@
+schema_version: 1
+id: recipe-osmotic-flow-dark-sweet
+name: 渗透流 Osmotic Flow · 深烘焦糖三段式
+device: xbloom-studio
+dripper: omni
+dose_g: 16
+ratio: 14.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 68
+  rpm: 60
+pours:
+  - label: gentle-dome-bloom
+    volume_ml: 44
+    temperature: 85
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 35
+    agitate_before: false
+    agitate_after: false
+  - label: center-osmotic-1
+    volume_ml: 90
+    temperature: 84
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 20
+    agitate_before: false
+    agitate_after: false
+  - label: center-osmotic-2
+    volume_ml: 90
+    temperature: 83
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - osmotic-flow
+  - dark
+  - medium-dark
+  - center-pour
+  - low-temp
+  - body
+  - omni
+  - hot
+provenance:
+  source: curated
+  author: xbloom-barista
+  method: osmotic-flow-center
+  verified_on_hardware: false
+  target_profile: 顺滑黑巧、焦糖布丁与烤榛果香甜，几乎无焦苦杂涩的日式深烘口感
+  rationale: 全程采用 center 中心低速注水（3.0 mL/s）配 85→83°C 低温、68 格粗研磨与 60 RPM，利用自然渗滤而非剧烈搅拌，最大程度抑制深烘豆焦苦物质释出。
+notes: 适用于新鲜深烘曼特宁、日式法绒风味拼配、巴西深烘等高油分豆款。
+i18n:
+  en:
+    name: Osmotic Flow · Dark Roast Caramel 3-Pour
+    target_profile: Velvety dark chocolate, caramel custard, and roasted hazelnut sweetness without charred bitterness
+    rationale: Pure center-pour percolation at 3.0 mL/s, 85→83°C, coarse 68 grind, and 60 RPM extracts sweet core solubles without agitating bitter roasted chaff.
+    notes: Best for fresh medium-dark to dark Mandheling, Brazil, and Japanese kissaten-style roasts.

@@ -1,0 +1,78 @@
+schema_version: 1
+id: recipe-1-17-five-pour-sweet-coarse
+name: 1:17 五段式 · 粗研磨长闷蒸甜感版
+device: xbloom-studio
+dripper: omni
+dose_g: 15
+ratio: 17.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 66
+  rpm: 60
+pours:
+  - label: long-bloom
+    volume_ml: 45
+    temperature: 95
+    flow_ml_s: 3.0
+    pattern: spiral
+    pause_s: 50
+    agitate_before: false
+    agitate_after: false
+  - label: sweet-lift
+    volume_ml: 60
+    temperature: 95
+    flow_ml_s: 3.1
+    pattern: spiral
+    pause_s: 12
+    agitate_before: false
+    agitate_after: false
+  - label: body-mid-1
+    volume_ml: 50
+    temperature: 93
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 12
+    agitate_before: false
+    agitate_after: false
+  - label: body-mid-2
+    volume_ml: 50
+    temperature: 91
+    flow_ml_s: 3.0
+    pattern: spiral
+    pause_s: 12
+    agitate_before: false
+    agitate_after: false
+  - label: mellow-tail
+    volume_ml: 50
+    temperature: 89
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - 1-17
+  - five-pour
+  - sweet
+  - coarse
+  - low-rpm
+  - natural
+  - honey
+  - anaerobic
+  - omni
+  - hot
+provenance:
+  source: curated
+  author: xbloom-barista
+  method: 1-17-coarse-high-temp-taper
+  verified_on_hardware: false
+  target_profile: 焦糖与红糖般圆润甜感、低涩度、顺滑饱满长余韵
+  rationale: 参考 xBloom 社区高频粗磨五段思路：66 格偏粗研磨配 60 RPM 低转速减少堵塞，同时用 95°C 50s 长闷蒸充分启动甜感萃取，后三段从 93→91→89°C 阶梯大幅降温守住干净收尾。
+notes: 特别适合细粉较多或容易过萃发涩的日晒、蜜处理与厌氧浅烘豆。
+i18n:
+  en:
+    name: 1:17 5-Pour · Coarse Grind & Long-Bloom Sweet
+    target_profile: Rounded brown-sugar sweetness, low astringency, and a silky lingering finish
+    rationale: Coarse grind (66) and 60 RPM minimize fines clogging while a 95°C 50 s bloom unlocks sweetness, followed by a steep 93→91→89°C taper for a clean cup.
+    notes: Excellent for fines-heavy natural, honey, or anaerobic light roasts that easily turn dry on finer grinds.

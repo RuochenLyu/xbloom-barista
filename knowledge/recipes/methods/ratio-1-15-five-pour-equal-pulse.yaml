@@ -1,0 +1,77 @@
+schema_version: 1
+id: recipe-1-15-five-pour-equal-pulse
+name: 1:15 等量五段式 · 饱满均质甜感版
+device: xbloom-studio
+dripper: omni
+dose_g: 15
+ratio: 15.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 64
+  rpm: 120
+pours:
+  - label: pulse-1
+    volume_ml: 45
+    temperature: 93
+    flow_ml_s: 3.0
+    pattern: spiral
+    pause_s: 30
+    agitate_before: false
+    agitate_after: false
+  - label: pulse-2
+    volume_ml: 45
+    temperature: 93
+    flow_ml_s: 3.1
+    pattern: circular
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: pulse-3
+    volume_ml: 45
+    temperature: 92
+    flow_ml_s: 3.1
+    pattern: circular
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: pulse-4
+    volume_ml: 45
+    temperature: 91
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: pulse-5
+    volume_ml: 45
+    temperature: 90
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - 1-15
+  - five-pour
+  - equal-pulse
+  - sweet
+  - body
+  - medium
+  - light-medium
+  - omni
+  - hot
+provenance:
+  source: curated
+  author: xbloom-barista
+  method: 5x45-equal-pulse
+  verified_on_hardware: false
+  target_profile: 扎实醇厚度、均匀饱满甜感与高度可复现的 1:15 浓甜口感
+  rationale: 五段完全等量 45mL（共 225mL）配合 64 格偏粗研磨和 120 RPM，每次注水节奏一致、粉床高度均匀，比 1:17 口感更浓郁厚实。
+notes: 适合中浅至中烘拉美豆、拼配豆，或希望杯感更饱满浓香的日常冲煮。
+i18n:
+  en:
+    name: 1:15 Equal 5-Pour · Rich Uniform Sweetness
+    target_profile: Richer body, uniform caramel sweetness, and effortless repeatability at 1:15
+    rationale: Five equal 45 mL pulses (225 mL total) with coarser 64 grind and 120 RPM keep slurry height consistent while boosting beverage strength over 1:17.
+    notes: Ideal for medium-light to medium Latin American coffees, blends, or richer everyday cups.

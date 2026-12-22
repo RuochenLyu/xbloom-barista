@@ -1,0 +1,76 @@
+schema_version: 1
+id: recipe-1-17-five-pour-balanced
+name: 1:17 经典五段式 · 高香均衡标准版
+device: xbloom-studio
+dripper: omni
+dose_g: 15
+ratio: 17.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 56
+  rpm: 100
+pours:
+  - label: bloom
+    volume_ml: 55
+    temperature: 93
+    flow_ml_s: 3.0
+    pattern: spiral
+    pause_s: 35
+    agitate_before: false
+    agitate_after: false
+  - label: pulse-2
+    volume_ml: 50
+    temperature: 93
+    flow_ml_s: 3.1
+    pattern: circular
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: pulse-3
+    volume_ml: 50
+    temperature: 92
+    flow_ml_s: 3.1
+    pattern: spiral
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: pulse-4
+    volume_ml: 50
+    temperature: 91
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: clean-finish
+    volume_ml: 50
+    temperature: 90
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - 1-17
+  - five-pour
+  - balanced
+  - light
+  - light-medium
+  - omni
+  - hot
+  - daily
+provenance:
+  source: curated
+  author: xbloom-barista
+  method: 1-17-five-pour-balanced
+  verified_on_hardware: false
+  target_profile: 香气舒展通透、酸甜层次清晰、余韵干净不沉重的 1:17 全能日常基准
+  rationale: 1:17（15g / 255mL）五段式是 xBloom Studio 最受欢迎的高香均衡结构；55mL 充分闷蒸后接四段 50mL 脉冲与 93→90°C 阶梯降温，既能充分拉开浅/中浅烘豆香气层次，又避免尾段涩感。
+notes: 适合作为大多数水洗/蜜处理/浅中烘日晒豆的 1:17 五段默认基准；觉得偏淡可调细 2–3 格，觉得后段略涩可调粗 2–3 格。
+i18n:
+  en:
+    name: 1:17 Classic 5-Pour · Balanced Aromatic Baseline
+    target_profile: Open aromatics, layered sweet-acid clarity, and a crisp, clean finish at 1:17
+    rationale: 15 g / 255 mL across 5 structured pours (55 + 4x50 mL) with a gentle 93→90°C taper delivers high extraction clarity while preventing astringency.
+    notes: Versatile 1:17 5-pour daily baseline for light to medium-light washed, honey, and clean natural coffees.

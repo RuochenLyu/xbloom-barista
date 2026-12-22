@@ -202,7 +202,7 @@ DRIPPERS: dict[str, DripperSpec] = {
 SLOT_NAMES = ("A", "B", "C")
 SLOT_INDEX: dict[str, int] = {"A": 0, "B": 1, "C": 2}
 
-# Capability verification tracker (updated as Home Mac H0–H6 checklist passes)
+# Capability verification tracker (updated as H0–H6 hardware checklist passes)
 HARDWARE_CAPABILITIES: dict[str, dict[str, object]] = {
     "ble_handshake_8100": {"verified_on_hardware": False, "stage": "H1"},
     "pro_mode_detection": {"verified_on_hardware": False, "stage": "H2"},

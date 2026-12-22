@@ -24,6 +24,8 @@ class AppConfig:
     default_transport: TransportKind = "sim"
     water_source: WaterSource = "tank"
     default_dripper: str = "omni"
+    preferred_ratio: float | None = None
+    preferred_pours: int | None = None
     language: Language = DEFAULT_LANGUAGE
     device_name: str | None = None
     device_address: str | None = None
@@ -120,11 +122,16 @@ def load_config(home_override: str | Path | None = None) -> AppConfig:
 
     language = resolve_lang(config_lang=raw.get("language"))
 
+    pref_ratio = raw.get("preferred_ratio")
+    pref_pours = raw.get("preferred_pours")
+
     return AppConfig(
         home_dir=home,
         default_transport=transport,  # type: ignore[arg-type]
         water_source=water_source,  # type: ignore[arg-type]
         default_dripper=str(raw.get("default_dripper", "omni")),
+        preferred_ratio=float(pref_ratio) if pref_ratio is not None else None,
+        preferred_pours=int(pref_pours) if pref_pours is not None else None,
         language=language,
         device_name=raw.get("device_name"),
         device_address=raw.get("device_address"),

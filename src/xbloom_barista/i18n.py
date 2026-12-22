@@ -46,8 +46,8 @@ def resolve_lang(
 
 MESSAGES: dict[str, dict[Language, str]] = {
     "doctor.note_default_sim": {
-        "zh": "默认传输层为 'sim'（离线模拟器），在家用 Mac 配置为 'ble' 后才会连接真机。",
-        "en": "Default transport is 'sim' until configured to 'ble' on the home Mac.",
+        "zh": "默认传输层为 'sim'（离线模拟器）；传入 '--transport ble' 或在配置中设为 'ble' 即可连接真机。",
+        "en": "Default transport is 'sim' (offline simulator); pass '--transport ble' or configure default_transport = 'ble' to connect over BLE.",
     },
     "doctor.note_no_remote_start": {
         "zh": "远程软件启动热水冲煮已禁用（仅上膛模式）；请在 xBloom Studio 机身上物理确认启动。",

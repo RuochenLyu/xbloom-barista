@@ -1,0 +1,59 @@
+schema_version: 1
+id: recipe-omni-iced-1-9-intense-milk-ready
+name: Omni 1:9 高浓冰萃三段式（冰美式 / 冰奶咖基底）
+device: xbloom-studio
+dripper: omni
+dose_g: 15
+ratio: 9.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 44
+  rpm: 100
+pours:
+  - label: bloom
+    volume_ml: 45
+    temperature: 92
+    flow_ml_s: 3.0
+    pattern: spiral
+    pause_s: 35
+    agitate_before: false
+    agitate_after: false
+  - label: dense-mid
+    volume_ml: 45
+    temperature: 91
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 20
+    agitate_before: false
+    agitate_after: false
+  - label: dense-tail
+    volume_ml: 45
+    temperature: 90
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - iced
+  - 1-9
+  - concentrate
+  - milk-base
+  - medium
+  - medium-dark
+  - omni
+provenance:
+  source: curated
+  author: xbloom-barista
+  method: omni-1-9-concentrate
+  verified_on_hardware: false
+  target_profile: 高浓度焦糖可可与饱满果甜，加冰直饮或兑入牛奶/燕麦奶/椰乳均不水薄
+  rationale: 1:9（135mL）短比例搭配 44 格细研磨与三段 45mL 停顿萃取，拉高杯中浓度（TDS），兼顾浓冰手冲与 Dirty/冰拿铁基底需求。
+notes: 若加冰直饮请先放 80–100 g 冰；若做冰奶咖，建议放 60 g 冰并在冲煮完成后倒入 100–120 mL 冰牛奶或生椰乳。
+i18n:
+  en:
+    name: Omni 1:9 Intense Iced Concentrate (Iced / Milk-Ready)
+    target_profile: High-TDS sweet concentrate that holds up over extra ice or mixed with milk/oat/coconut
+    rationale: Tight 1:9 ratio (3x45 = 135 mL) with fine 44 grind and 20 s inter-pour dwell yields a syrupy concentrate without harsh bitterness.
+    notes: Brew over 80–100 g ice for strong iced coffee, or over 60 g ice and top with 100–120 mL cold milk.

@@ -2,7 +2,7 @@
 
 [简体中文](../architecture.md) | English
 
-This architecture synthesizes multi-model design proposals from **Claude (`claude-fable-5-2`)** and **Codex (`gpt-6.3-astra`)** conducted via Rex, cross-checked against upstream `xbloom-py==0.8.0` and community BLE captures.
+This document summarizes the layered architecture and key engineering decisions behind `xbloom-barista`, cross-checked against upstream `xbloom-py==0.8.0` and community BLE captures.
 
 ## High-Level Layers
 
@@ -25,7 +25,7 @@ Antigravity / Claude Code / Codex
   Byte-Level Transport Protocol
     ├── SimTransport (hostile stateful firmware simulator, default)
     ├── ReplayTransport (recorded BLE JSONL trace regression)
-    └── BleakTransport (macOS CoreBluetooth Write Without Response)
+    └── BleakTransport (macOS CoreBluetooth / Linux BlueZ Write Without Response)
 ```
 
 ## Architecture Decision Records (ADRs)
@@ -39,5 +39,4 @@ Antigravity / Claude Code / Codex
 | **ADR-005** | Strict load-vs-start separation (arm-only; no `load --start`; 3-layer forbidden-opcode guard rejecting `8002`/`4506`/`3500`/`4512`) | `xbloom-py.ble.build_brew_frames()` appends `8002` (execute). Load plans build frames explicitly and inspect raw bytes before every write. Remote start is never registered in MCP. |
 | **ADR-006** | 3-slot preset manifest (`A/B/C`) | Community findings show writing a single slot can leave the machine on `RETRY` and slots cannot be reliably read back; syncing all three from an explicit manifest keeps state predictable. |
 | **ADR-007** | Shared bilingual knowledge & curated recipes in Git (`knowledge/`); personal data outside repo in `XBAR_HOME` as append-only ULID YAML files + rebuildable SQLite index | Keeps personal logs private and merge-friendly while enabling open-source recipe curation with automated CI validation. |
-| **ADR-008** | Two-machine workflow: develop/test on Dev Mac (`sim`/`replay`), sync pinned commits via GitHub to Home Mac (`ble`), trigger remotely via Rex GUI terminal or `stdin` handoff (`xbar brew load -`) | macOS TCC restricts CoreBluetooth in non-GUI SSH sessions; Rex GUI terminal sessions inherit terminal Bluetooth permission cleanly. |
-| **ADR-009** | Bilingual architecture (`zh` default, `en` full mirror): human-facing prose localizes via `lang`, while machine-readable JSON keys, enums, and error codes stay canonical English | Delivers natural Chinese defaults without sacrificing international open-source ergonomics or agent/script stability. |
+| **ADR-008** | Bilingual architecture (`zh` default, `en` full mirror): human-facing prose localizes via `lang`, while machine-readable JSON keys, enums, and error codes stay canonical English | Delivers natural Chinese defaults without sacrificing international open-source ergonomics or agent/script stability. |

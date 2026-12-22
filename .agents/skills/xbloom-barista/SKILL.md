@@ -44,11 +44,12 @@ description: >-
 ```bash
 xbar context --bean <bean_id> --json
 ```
-按需查阅内置双语知识库或公开社区配方库：
+按需查阅内置双语知识库、按条件筛选 41 套本地方案，或实时检索/导入 xBloom 公开配方库（2,000+ 官方与社区配方）：
 ```bash
 xbar kb show extraction/cot-framework
-xbar kb recipes
-xbar community search "<产区或烘焙商>" --lang zh --json
+xbar kb recipes --ratio 17 --pours 5
+xbar community search "<产区或烘焙商>" --source official --lang zh --json
+xbar community import <recipe_id> --json
 ```
 
 ### 3. 萃取推理并编写候选配方
@@ -70,7 +71,7 @@ xbar community search "<产区或烘焙商>" --lang zh --json
 - 等待用户明确同意后再推送给机器（除非用户一开始已明确要求直接上膛）。
 
 ### 5. 蓝牙仅上膛或同步 A/B/C 三槽预设
-操作前阅读 [safety-and-remote.md](./references/safety-and-remote.md) 与 [cli-contract.md](./references/cli-contract.md)。
+操作前阅读 [ble-safety.md](./references/ble-safety.md) 与 [cli-contract.md](./references/cli-contract.md)。
 - 推送仅上膛配方等待机身物理确认：
   ```bash
   xbar brew load candidate.yaml --transport ble --json

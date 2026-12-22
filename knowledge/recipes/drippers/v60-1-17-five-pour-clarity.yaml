@@ -1,0 +1,77 @@
+schema_version: 1
+id: recipe-v60-1-17-five-pour-clarity
+name: V60 锥形滤杯 · 1:17 五段通透高香式
+device: xbloom-studio
+dripper: other
+dose_g: 15
+ratio: 17.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 51
+  rpm: 100
+pours:
+  - label: bloom
+    volume_ml: 55
+    temperature: 94
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 35
+    agitate_before: false
+    agitate_after: false
+  - label: spiral-2
+    volume_ml: 50
+    temperature: 93
+    flow_ml_s: 3.1
+    pattern: spiral
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: spiral-3
+    volume_ml: 50
+    temperature: 93
+    flow_ml_s: 3.1
+    pattern: spiral
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: calm-4
+    volume_ml: 50
+    temperature: 92
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: center-finish
+    volume_ml: 50
+    temperature: 90
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - v60
+  - origami
+  - other
+  - 1-17
+  - five-pour
+  - washed
+  - light
+  - clarity
+  - hot
+provenance:
+  source: curated
+  author: xbloom-barista
+  method: v60-1-17-five-pour
+  verified_on_hardware: false
+  target_profile: 兼具 V60 锐利清晰度与 1:17 五段舒展花果香气的通透高香杯感
+  rationale: 锥形滤杯流速快于 Omni，将研磨由 56 调细至 51 格以维持合理接触时长，中段双螺旋与尾段降温中心收口避免冲刷高粉墙。
+notes: 需安装第三方滤杯底座（dripper=other）与 Hario V60 或 Origami 锥形滤纸。
+i18n:
+  en:
+    name: V60 Conical · 1:17 5-Pour High-Clarity
+    target_profile: Sharp conical clarity paired with the open floral aromatics of a 1:17 5-pour schedule
+    rationale: Adjusts the 1:17 5-pour baseline 5 steps finer (51) for faster V60 drawdown, using spiral mid-pours and a 90°C center finish to prevent wall-channelling.
+    notes: Requires the universal dock (dripper=other) with V60 or Origami conical filter paper.

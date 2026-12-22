@@ -83,19 +83,31 @@ def build_agent_context(
         process=bean.process if bean else None,
         roast_level=bean.roast_level if bean else None,
         dripper=config.default_dripper,
+        preferred_ratio=config.preferred_ratio,
+        preferred_pours=config.preferred_pours,
         iced=iced,
         lang=eff_lang,
     )
     curated_recipes = kb.recommend_recipes(
         process=bean.process if bean else None,
         roast_level=bean.roast_level if bean else None,
+        origin=bean.origin if bean else None,
+        varietal=bean.varietal if bean else None,
         dripper=config.default_dripper,
+        preferred_ratio=config.preferred_ratio,
+        preferred_pours=config.preferred_pours,
         iced=iced,
         lang=eff_lang,
+        limit=5,
     )
 
     return {
         "language": eff_lang,
+        "user_preferences": {
+            "default_dripper": config.default_dripper,
+            "preferred_ratio": config.preferred_ratio,
+            "preferred_pours": config.preferred_pours,
+        },
         "bean": (
             {
                 **bean.model_dump(mode="json"),

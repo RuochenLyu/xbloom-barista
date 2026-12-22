@@ -1,0 +1,51 @@
+schema_version: 1
+id: recipe-xpod-fast-two-pour-1-14
+name: xPod 1:14 快速二段饱满型
+device: xbloom-studio
+dripper: xpod
+dose_g: 15
+ratio: 14.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 55
+  rpm: 110
+pours:
+  - label: bloom
+    volume_ml: 60
+    temperature: 92
+    flow_ml_s: 3.0
+    pattern: spiral
+    pause_s: 30
+    agitate_before: false
+    agitate_after: false
+  - label: main-pour
+    volume_ml: 150
+    temperature: 91
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - xpod
+  - 1-14
+  - two-pour
+  - fast
+  - sweet
+  - rich
+  - hot
+provenance:
+  source: curated
+  author: xbloom-barista
+  method: xpod-fast-two-pour-1-14
+  verified_on_hardware: false
+  target_profile: 出杯迅捷、甜感集中、口感饱满顺滑的 xPod 1:14 二段式风味
+  rationale: 对标 xPod 热门 1:14（210mL）2 段式节奏：60mL 充分闷蒸后接一段 150mL 稳流绕圈主注水（协议自动拆分为 127+23 mL），兼具速度与高甜醇厚度。
+notes: 仅适用于官方 15 g xPod 胶囊滤杯。
+i18n:
+  en:
+    name: xPod 1:14 Fast 2-Pour · Concentrated Sweet
+    target_profile: Quick, concentrated, sweet cup tailored for official 15 g xPod capsules
+    rationale: "Mirrors popular xPod 1:14 (210 mL) 2-pour schedules: 60 mL bloom plus a steady 3.0 mL/s 150 mL main pour (wire-chunked 127+23 mL)."
+    notes: Specifically calibrated for official 15 g xBloom xPod capsules.

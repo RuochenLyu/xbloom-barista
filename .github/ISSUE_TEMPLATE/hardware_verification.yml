@@ -12,8 +12,8 @@ body:
   - type: input
     id: os
     attributes:
-      label: "宿主机系统与执行方式 / Host OS & Execution Mode"
-      placeholder: "例如：macOS 15 Apple Silicon / Rex GUI Terminal"
+      label: "系统与终端环境 / Host OS & Terminal"
+      placeholder: "例如：macOS 15 Apple Silicon / Terminal.app"
     validations:
       required: true
   - type: checkboxes

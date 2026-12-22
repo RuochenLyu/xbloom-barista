@@ -1,0 +1,70 @@
+schema_version: 1
+id: recipe-yunnan-specialty-natural-sweet
+name: 云南精品日晒 / 厌氧 · 热带果甜干净四段式
+device: xbloom-studio
+dripper: omni
+dose_g: 15
+ratio: 16.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 59
+  rpm: 90
+pours:
+  - label: bloom
+    volume_ml: 45
+    temperature: 90
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 35
+    agitate_before: false
+    agitate_after: false
+  - label: fruit-mid-1
+    volume_ml: 65
+    temperature: 90
+    flow_ml_s: 3.1
+    pattern: spiral
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: fruit-mid-2
+    volume_ml: 65
+    temperature: 89
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: clean-finish
+    volume_ml: 65
+    temperature: 87
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - yunnan
+  - china
+  - catimor
+  - natural
+  - anaerobic
+  - light-medium
+  - 1-16
+  - sweet
+  - omni
+  - hot
+provenance:
+  source: curated
+  author: xbloom-barista
+  method: yunnan-clean-sweet-4pour
+  verified_on_hardware: false
+  target_profile: 熟芒果、黑糖与乌梅酸甜，显著压低云南卡蒂姆/波旁中后段易出现的草本与木质杂味
+  rationale: 云南精品豆（保山/普洱/临沧）在高温尾段易释出轻微草本苦韵；采用 59 格偏粗研磨与 90→87°C 明显尾段降温，配合中心闷蒸和收尾把甜感与干净度拉满。
+notes: 适用于云南保山/普洱/孟连精品日晒、水洗蜜或厌氧发酵豆；若是极浅烘水洗铁皮卡，可将水温提高 2°C 并调细 3 格。
+i18n:
+  en:
+    name: Yunnan Specialty Natural/Anaerobic · Clean Tropical Sweet
+    target_profile: Ripe mango, brown sugar, and plum sweetness with minimal herbal/woody tail bitterness
+    rationale: Coarser 59 grind and a 90→87°C tail taper highlight Yunnan's signature fruit sweetness while keeping late-stage herbal notes in check.
+    notes: Tailored for Baoshan/Pu'er specialty natural and anaerobic lots; raise temp +2°C and grind 3 steps finer for light washed Typica.

@@ -1,0 +1,77 @@
+schema_version: 1
+id: recipe-1-17-five-pour-clarity-120rpm
+name: 1:17 五段式 · 120 RPM 明亮花果版
+device: xbloom-studio
+dripper: omni
+dose_g: 15
+ratio: 17.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 54
+  rpm: 120
+pours:
+  - label: high-bloom
+    volume_ml: 60
+    temperature: 94
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 40
+    agitate_before: false
+    agitate_after: false
+  - label: clarity-2
+    volume_ml: 50
+    temperature: 94
+    flow_ml_s: 3.2
+    pattern: circular
+    pause_s: 20
+    agitate_before: false
+    agitate_after: false
+  - label: clarity-3
+    volume_ml: 50
+    temperature: 94
+    flow_ml_s: 3.2
+    pattern: spiral
+    pause_s: 20
+    agitate_before: false
+    agitate_after: false
+  - label: clarity-4
+    volume_ml: 45
+    temperature: 93
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: clarity-finish
+    volume_ml: 50
+    temperature: 92
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - 1-17
+  - five-pour
+  - clarity
+  - high-rpm
+  - washed
+  - light
+  - floral
+  - omni
+  - hot
+provenance:
+  source: curated
+  author: xbloom-barista
+  method: 1-17-five-pour-120rpm
+  verified_on_hardware: false
+  target_profile: 极高透明度、立体花果酸甜与清冽明亮的果汁/茶感结构
+  rationale: 采用 xBloom Studio 最高 120 RPM 与 54 格偏细研磨，配合 60mL 大闷蒸和 94→92°C 持续高热能五段脉冲，把高密度浅烘水洗豆的花果芳香拉到极致。
+notes: 非常适合埃塞水洗、肯尼亚、巴拿马瑰夏、洪都拉斯 CoE 等高海拔浅烘豆；若酸感过强可调细 2 格或延长第 1 段闷蒸至 45s。
+i18n:
+  en:
+    name: 1:17 5-Pour · 120 RPM Bright Floral Clarity
+    target_profile: Crystalline clarity, vibrant floral-fruit acidity, and a lively juicy tea-like cup
+    rationale: Combines top 120 RPM burr speed with 54 grind, a generous 60 mL bloom, and sustained 94→92°C thermal energy across five pulses for dense light washed coffees.
+    notes: Ideal for high-altitude light washed Ethiopia, Kenya, Panama Geisha, and Competition lots.

@@ -111,12 +111,18 @@ def test_cli_bilingual_default_zh_english_switch_and_device_watch(
     assert doc_en["data"]["language"] == "en"
     assert "arm-only" in doc_en["data"]["notes"][1]
 
-    # Curated recipes & archetypes CLI commands
+    # Curated recipes & archetypes CLI commands + ratio/pours/group filters
     r_recipes = runner.invoke(app, ["kb", "recipes", "--json"])
     assert r_recipes.exit_code == 0
     recipes_env = json.loads(r_recipes.stdout)
     assert recipes_env["data"]["lang"] == "zh"
-    assert len(recipes_env["data"]["recipes"]) >= 6
+    assert len(recipes_env["data"]["recipes"]) >= 31
+
+    r_17 = runner.invoke(app, ["kb", "recipes", "--ratio", "17", "--pours", "5", "--json"])
+    assert r_17.exit_code == 0
+    r_17_items = json.loads(r_17.stdout)["data"]["recipes"]
+    assert len(r_17_items) >= 5
+    assert all(item["ratio"] == 17.0 and item["pour_count"] == 5 for item in r_17_items)
 
     r_recipes_en = runner.invoke(app, ["kb", "recipes", "--lang", "en", "--json"])
     assert r_recipes_en.exit_code == 0

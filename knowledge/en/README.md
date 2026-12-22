@@ -9,14 +9,15 @@ Git-tracked, community-verified hardware facts, extraction methodology, dripper 
 ```text
 knowledge/
 ├── README.md              # Knowledge base overview (Chinese default)
+├── CATALOG.md             # Full index of 41 curated archetypes & brew recipes
 ├── SCHEMA.md              # Brew recipe YAML schema & contribution guidelines
 ├── schemas/
 │   └── recipe.schema.json # Auto-generated JSON Schema (drift-checked by CI)
 ├── devices/               # Machine hardware bounds & known firmware/BLE quirks
 ├── drippers/              # Profiles for Omni Dripper 2, xPod, and third-party drippers
 ├── extraction/            # CoT extraction framework, 48mm burr grind/RPM guide, sensory refinement
-├── archetypes/            # Generic starter archetypes (by process, roast, dripper, hot/iced)
-├── recipes/               # Curated classic-method & origin-style brew recipes (CI L1–L4 verified)
+├── archetypes/            # 10 generic starter archetypes
+├── recipes/               # 31 curated brew recipes (methods / origins / iced / drippers)
 └── en/                    # English mirrors (automatically served by `--lang en`)
 ```
 
@@ -25,7 +26,8 @@ knowledge/
 ```bash
 xbar kb list --lang en
 xbar kb archetypes --lang en
-xbar kb recipes --lang en
+xbar kb recipes --ratio 17 --pours 5 --lang en
+xbar kb recipes --group iced --lang en
 xbar kb search "washed light" --lang en
 xbar kb show extraction/cot-framework --lang en
 ```

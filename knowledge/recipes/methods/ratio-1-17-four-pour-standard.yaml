@@ -1,0 +1,68 @@
+schema_version: 1
+id: recipe-1-17-four-pour-standard
+name: 1:17 经典四段式 · 柔顺甜感标准版
+device: xbloom-studio
+dripper: omni
+dose_g: 15
+ratio: 17.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 55
+  rpm: 80
+pours:
+  - label: bloom
+    volume_ml: 45
+    temperature: 94
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 30
+    agitate_before: false
+    agitate_after: false
+  - label: main-1
+    volume_ml: 75
+    temperature: 94
+    flow_ml_s: 3.2
+    pattern: circular
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: main-2
+    volume_ml: 75
+    temperature: 93
+    flow_ml_s: 3.2
+    pattern: circular
+    pause_s: 20
+    agitate_before: false
+    agitate_after: false
+  - label: smooth-finish
+    volume_ml: 60
+    temperature: 92
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - 1-17
+  - four-pour
+  - standard
+  - balanced
+  - light
+  - light-medium
+  - omni
+  - hot
+provenance:
+  source: curated
+  author: xbloom-barista
+  method: 1-17-four-pour-standard
+  verified_on_hardware: false
+  target_profile: 相比五段式口感更圆润连贯、甜感柔顺、容错率更高的 1:17 四段方案
+  rationale: 45 + 75 + 75 + 60 = 255 mL 的四段大水量结构减少断流次数，80 RPM 带来顺滑中段质感，适合想喝 1:17 清甜长比例但希望搅动更温和的场景。
+notes: 当 1:17 五段式显得过于尖锐或略带杂涩时，可切换本四段式进行对比。
+i18n:
+  en:
+    name: 1:17 Classic 4-Pour · Smooth Sweet Standard
+    target_profile: Smoother, more cohesive sweetness and higher forgiveness at a 1:17 brew ratio
+    rationale: Four larger pours (45 + 75 + 75 + 60 = 255 mL) with 80 RPM cut excess agitation compared to 5-pour schedules while preserving 1:17 clarity.
+    notes: Great alternative when a 1:17 5-pour tastes slightly edgy or over-agitated.

@@ -1,0 +1,79 @@
+schema_version: 1
+id: recipe-ethiopia-guji-natural-berry
+name: 埃塞古吉日晒 · 草莓蓝莓甜感 1:17 五段式
+device: xbloom-studio
+dripper: omni
+dose_g: 15
+ratio: 17.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 58
+  rpm: 90
+pours:
+  - label: bloom
+    volume_ml: 50
+    temperature: 91
+    flow_ml_s: 3.0
+    pattern: spiral
+    pause_s: 35
+    agitate_before: false
+    agitate_after: false
+  - label: berry-lift
+    volume_ml: 55
+    temperature: 91
+    flow_ml_s: 3.1
+    pattern: circular
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: sweet-mid-1
+    volume_ml: 50
+    temperature: 90
+    flow_ml_s: 3.0
+    pattern: spiral
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: sweet-mid-2
+    volume_ml: 50
+    temperature: 89
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: clean-tail
+    volume_ml: 50
+    temperature: 88
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - ethiopia
+  - guji
+  - sidamo
+  - natural
+  - light
+  - 1-17
+  - five-pour
+  - berry
+  - sweet
+  - omni
+  - hot
+provenance:
+  source: curated
+  author: xbloom-barista
+  method: 1-17-five-pour-natural
+  verified_on_hardware: false
+  target_profile: 成熟草莓、蓝莓果酱、热带水果甜感与清爽不腻的 1:17 干净收尾
+  rationale: 将 1:17 五段式针对高细粉埃塞日晒豆做降温和微调粗处理（58 格、91→88°C），在拉开奔放莓果香的同时彻底避免发酵焦涩。
+notes: 适用于埃塞古吉、西达摩、耶加雪菲花魁/红樱桃等经典日晒豆。
+i18n:
+  en:
+    name: Ethiopia Guji Natural · Strawberry & Berry 1:17 5-Pour
+    target_profile: Ripe strawberry, blueberry jam, tropical fruit sweetness, and a clean non-cloying finish
+    rationale: Adapts the 1:17 5-pour schedule to natural Ethiopian beans with a slightly coarser 58 grind and cooler 91→88°C taper to prevent ferment dryness.
+    notes: Ideal for natural Ethiopia Guji, Sidama, and Yirgacheffe Hambela lots.

@@ -1,0 +1,69 @@
+schema_version: 1
+id: recipe-share-carafe-two-cups-24g
+name: 双人分享壶大粉量 · 24g / 384mL 四段式
+device: xbloom-studio
+dripper: other
+dose_g: 24
+ratio: 16.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 64
+  rpm: 90
+pours:
+  - label: bloom
+    volume_ml: 72
+    temperature: 93
+    flow_ml_s: 3.2
+    pattern: spiral
+    pause_s: 40
+    agitate_before: false
+    agitate_after: false
+  - label: carafe-2
+    volume_ml: 104
+    temperature: 93
+    flow_ml_s: 3.4
+    pattern: spiral
+    pause_s: 20
+    agitate_before: false
+    agitate_after: false
+  - label: carafe-3
+    volume_ml: 104
+    temperature: 92
+    flow_ml_s: 3.4
+    pattern: circular
+    pause_s: 20
+    agitate_before: false
+    agitate_after: false
+  - label: carafe-finish
+    volume_ml: 104
+    temperature: 90
+    flow_ml_s: 3.2
+    pattern: center
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - share-carafe
+  - two-cups
+  - high-dose
+  - 24g
+  - other
+  - v60-02
+  - 1-16
+  - four-pour
+  - hot
+provenance:
+  source: curated
+  author: xbloom-barista
+  method: two-cup-share-carafe
+  verified_on_hardware: false
+  target_profile: 一次出杯约 340–350mL 的双人分享手冲，干净香甜、避免大粉层积水苦涩
+  rationale: 24 g 粉层较厚须用 64 格偏粗研磨防止堵塞，同时适度加快主段流速至 3.4 mL/s 缩短大水量总时长；总注水 384 mL 稳落水箱 500 mL 安全线内。
+notes: 物理准备提醒：请使用 02 号以上第三方大滤杯（V60 02 / Kalita 185，dripper=other）及 >=450 mL 分享壶，切勿使用小容量 Omni/xPod。
+i18n:
+  en:
+    name: Two-Cup Share Carafe · 24g / 384mL 4-Pour
+    target_profile: Clean, balanced two-cup batch (~350 mL yield) without thick-bed clogging or over-extraction
+    rationale: Coarser 64 grind and brisk 3.4 mL/s main pours prevent drawdown stall on a deep 24 g bed while staying safely below the 500 mL tank cap (384 mL).
+    notes: Use a size-02 third-party dripper (dripper=other) and a >=450 mL carafe; do not brew 24 g in Omni/xPod.

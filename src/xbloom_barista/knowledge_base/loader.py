@@ -86,7 +86,7 @@ class KnowledgeBase:
         *,
         lang: str = DEFAULT_LANGUAGE,
         category: str | None = None,
-        limit: int = 8,
+        limit: int = 10,
     ) -> list[dict[str, Any]]:
         eff_lang = normalize_lang(lang)
         tokens = [tok.lower() for tok in query.split() if tok.strip()]
@@ -139,12 +139,14 @@ class KnowledgeBase:
             exit_code=ExitCode.STORAGE_OR_CONFIG_ERROR,
         )
 
-    def _load_recipe_dir(self, subdir: str) -> list[Recipe]:
+    def _load_recipe_dir(self, subdir: str, *, group: str | None = None) -> list[Recipe]:
         target_dir = self.root / subdir
+        if group:
+            target_dir = target_dir / group
         if not target_dir.is_dir():
             return []
         recipes: list[Recipe] = []
-        for path in sorted(target_dir.glob("*.yaml")):
+        for path in sorted(target_dir.rglob("*.yaml")):
             data = yaml.safe_load(path.read_text(encoding="utf-8"))
             recipes.append(Recipe.model_validate(data))
         return recipes
@@ -153,9 +155,34 @@ class KnowledgeBase:
         """Return generic starter recipe archetypes (`knowledge/archetypes/`)."""
         return self._load_recipe_dir("archetypes")
 
-    def list_recipes(self) -> list[Recipe]:
-        """Return curated origin/method brew recipes (`knowledge/recipes/`)."""
-        return self._load_recipe_dir("recipes")
+    def list_recipes(
+        self,
+        *,
+        group: str | None = None,
+        dripper: str | None = None,
+        ratio: float | None = None,
+        pours: int | None = None,
+        tag: str | None = None,
+    ) -> list[Recipe]:
+        """Return curated brew recipes (`knowledge/recipes/**/*.yaml`) with optional filters."""
+        recipes = self._load_recipe_dir("recipes", group=group)
+        if dripper:
+            d_low = dripper.strip().lower()
+            recipes = [r for r in recipes if r.dripper == d_low]
+        if ratio is not None:
+            recipes = [r for r in recipes if abs(r.ratio - ratio) < 0.05]
+        if pours is not None:
+            recipes = [r for r in recipes if len(r.pours) == pours]
+        if tag:
+            t_low = tag.strip().lower()
+            recipes = [
+                r
+                for r in recipes
+                if any(t_low in tk.lower() for tk in r.tags)
+                or t_low in r.id.lower()
+                or t_low in r.name.lower()
+            ]
+        return recipes
 
     def list_all_curated_recipes(self) -> list[Recipe]:
         """Return all Git-tracked archetypes and curated brew recipes."""
@@ -167,14 +194,20 @@ class KnowledgeBase:
         *,
         process: str | None = None,
         roast_level: str | None = None,
+        origin: str | None = None,
+        varietal: str | None = None,
         dripper: str | None = None,
+        preferred_ratio: float | None = None,
+        preferred_pours: int | None = None,
         iced: bool = False,
         lang: Language = DEFAULT_LANGUAGE,
-        limit: int = 3,
+        limit: int = 5,
     ) -> list[dict[str, Any]]:
         scored: list[tuple[int, Recipe]] = []
         proc = (process or "").lower()
         roast = (roast_level or "").lower()
+        orig = (origin or "").lower()
+        var = (varietal or "").lower()
         drip = (dripper or "").lower()
 
         for r in recipes:
@@ -187,13 +220,30 @@ class KnowledgeBase:
             ).lower()
 
             if iced and ("iced" in primary or "冰" in primary):
-                score += 12
+                score += 14
             if not iced and ("iced" in primary or "冰" in primary):
-                score -= 8
+                score -= 10
             if drip and r.dripper == drip:
                 score += 4
             if not r.grinder.enabled:
                 score -= 4  # Prefer grinder-enabled defaults unless user asks for pre-ground
+
+            # User style preferences (e.g., preferred_ratio=17.0, preferred_pours=5)
+            if preferred_ratio is not None and not iced and abs(r.ratio - preferred_ratio) < 0.05:
+                score += 8
+            if preferred_pours is not None and len(r.pours) == preferred_pours:
+                score += 6
+
+            # Origin & varietal affinity
+            for token_src, bonus in ((orig, 9), (var, 8)):
+                if token_src:
+                    for tok in (t for t in token_src.replace("/", " ").split() if len(t) >= 2):
+                        if tok in primary:
+                            score += bonus
+                            break
+                        if tok in secondary:
+                            score += 3
+                            break
 
             if proc and any(k in proc for k in ("washed", "水洗")):
                 if "washed" in primary or "水洗" in primary:
@@ -205,8 +255,8 @@ class KnowledgeBase:
                     score += 10
                 elif "natural" in secondary or "日晒" in secondary:
                     score += 2
-            if proc and any(k in proc for k in ("anaerobic", "厌氧", "特殊", "co-ferment")):
-                if "anaerobic" in primary or "厌氧" in primary:
+            if proc and any(k in proc for k in ("anaerobic", "厌氧", "特殊", "co-ferment", "碳酸")):
+                if "anaerobic" in primary or "厌氧" in primary or "coferment" in primary:
                     score += 12
                 elif "anaerobic" in secondary or "厌氧" in secondary:
                     score += 2
@@ -219,6 +269,12 @@ class KnowledgeBase:
                 proc
                 and any(k in proc for k in ("decaf", "低因"))
                 and ("decaf" in primary or "低因" in primary)
+            ):
+                score += 14
+            if (
+                proc
+                and any(k in proc for k in ("wet-hulled", "湿刨"))
+                and ("wet-hulled" in primary or "湿刨" in primary)
             ):
                 score += 14
 
@@ -250,6 +306,7 @@ class KnowledgeBase:
                 "dose_g": r.dose_g,
                 "ratio": r.ratio,
                 "total_water_ml": r.total_pour_water_ml,
+                "pour_count": len(r.pours),
                 "grind_size": r.grinder.size,
                 "rpm": r.grinder.rpm,
                 "tags": r.tags,
@@ -265,6 +322,8 @@ class KnowledgeBase:
         process: str | None = None,
         roast_level: str | None = None,
         dripper: str | None = None,
+        preferred_ratio: float | None = None,
+        preferred_pours: int | None = None,
         iced: bool = False,
         lang: str = DEFAULT_LANGUAGE,
     ) -> list[dict[str, Any]]:
@@ -273,6 +332,8 @@ class KnowledgeBase:
             process=process,
             roast_level=roast_level,
             dripper=dripper,
+            preferred_ratio=preferred_ratio,
+            preferred_pours=preferred_pours,
             iced=iced,
             lang=normalize_lang(lang),
             limit=3,
@@ -283,18 +344,27 @@ class KnowledgeBase:
         *,
         process: str | None = None,
         roast_level: str | None = None,
+        origin: str | None = None,
+        varietal: str | None = None,
         dripper: str | None = None,
+        preferred_ratio: float | None = None,
+        preferred_pours: int | None = None,
         iced: bool = False,
         lang: str = DEFAULT_LANGUAGE,
+        limit: int = 5,
     ) -> list[dict[str, Any]]:
         return self._score_recipes(
             self.list_recipes(),
             process=process,
             roast_level=roast_level,
+            origin=origin,
+            varietal=varietal,
             dripper=dripper,
+            preferred_ratio=preferred_ratio,
+            preferred_pours=preferred_pours,
             iced=iced,
             lang=normalize_lang(lang),
-            limit=3,
+            limit=limit,
         )
 
     @staticmethod

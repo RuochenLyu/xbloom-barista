@@ -859,9 +859,9 @@ def cmd_journal_feedback(
 # ---------------------------------------------------------------------------
 def _print_recipe_table(recipes: list[Recipe], *, title: str, lang: Language) -> None:
     cols = (
-        ("ID", "方案名称", "滤杯", "粉/水", "研磨/转速", "标签")
+        ("ID", "方案名称", "滤杯", "粉/水/段数", "研磨/转速", "标签")
         if lang == "zh"
-        else ("ID", "Name", "Dripper", "Dose/Water", "Grind/RPM", "Tags")
+        else ("ID", "Name", "Dripper", "Dose/Water/Pours", "Grind/RPM", "Tags")
     )
     table = Table(title=title)
     for col in cols:
@@ -872,11 +872,12 @@ def _print_recipe_table(recipes: list[Recipe], *, title: str, lang: Language) ->
             if r.grinder.enabled
             else ("免研磨" if lang == "zh" else "no-grind")
         )
+        pours_label = f"{len(r.pours)}段" if lang == "zh" else f"{len(r.pours)}p"
         table.add_row(
             r.id,
             r.localized_name(lang),
             r.dripper,
-            f"{r.dose_g}g / {r.total_pour_water_ml}mL (1:{r.ratio})",
+            f"{r.dose_g}g / {r.total_pour_water_ml}mL (1:{r.ratio}, {pours_label})",
             grind_str,
             ", ".join(r.tags[:4]) if r.tags else "-",
         )
@@ -963,12 +964,23 @@ def cmd_kb_archetypes(
 
 @kb_app.command("recipes")
 def cmd_kb_recipes(
+    group: str | None = typer.Option(
+        None, "--group", help="按子分组筛选: methods | origins | iced | drippers"
+    ),
+    dripper: str | None = typer.Option(None, "--dripper", help="按滤杯筛选: omni | other | xpod"),
+    ratio: float | None = typer.Option(None, "--ratio", help="按粉水比筛选（如 17.0、16.0、15.0）"),
+    pours: int | None = typer.Option(None, "--pours", help="按注水段数筛选（如 5、4、3）"),
+    tag: str | None = typer.Option(
+        None, "--tag", help="按关键词/标签筛选（如 1-17、washed、geisha）"
+    ),
     lang: str | None = typer.Option(None, "--lang", help="输出语言: zh | en"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
     cfg = load_config()
     eff_lang = _eff_lang(cfg, lang)
-    recipes = KnowledgeBase().list_recipes()
+    recipes = KnowledgeBase().list_recipes(
+        group=group, dripper=dripper, ratio=ratio, pours=pours, tag=tag
+    )
     if not as_json:
         _print_recipe_table(
             recipes,
@@ -984,8 +996,13 @@ def cmd_kb_recipes(
         as_json=True,
         data={
             "lang": eff_lang,
+            "count": len(recipes),
             "recipes": [
-                {**r.model_dump(mode="json"), "display_name": r.localized_name(eff_lang)}
+                {
+                    **r.model_dump(mode="json"),
+                    "display_name": r.localized_name(eff_lang),
+                    "pour_count": len(r.pours),
+                }
                 for r in recipes
             ],
         },
@@ -1011,19 +1028,78 @@ def cmd_kb_show(
 
 @community_app.command("search")
 def cmd_community_search(
-    query: str = typer.Argument(...),
-    lang: str = typer.Option("zh", "--lang"),
-    source: str | None = typer.Option(None, "--source", help="official | community"),
-    limit: int = typer.Option(8, "--limit"),
+    query: str = typer.Argument("", help="搜索关键词（可留空按热度浏览）。"),
+    lang: str = typer.Option("zh", "--lang", help="查询语言: zh | en"),
+    source: str | None = typer.Option(None, "--source", help="来源筛选: official | community"),
+    sort: str = typer.Option("likes", "--sort", help="排序: likes | downloads | date"),
+    cup: str | None = typer.Option(None, "--cup", help="滤杯筛选: Omni | xPod | Other"),
+    limit: int = typer.Option(10, "--limit"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
     try:
         items = asyncio.run(
-            community_service.search_community_recipes(query, lang=lang, source=source, limit=limit)
+            community_service.search_community_recipes(
+                query,
+                lang=lang,
+                source=source,
+                sort=sort,
+                cup_types=[cup] if cup else None,
+                limit=limit,
+            )
         )
         _emit(command="community.search", ok=True, as_json=as_json, data={"recipes": items})
     except Exception as exc:
         _handle_error("community.search", exc, as_json=as_json)
+
+
+@community_app.command("show")
+def cmd_community_show(
+    recipe_id: str = typer.Argument(..., help="xBloom 公开配方库 ID（来自 community search）。"),
+    lang: str = typer.Option("zh", "--lang"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    try:
+        detail = asyncio.run(community_service.fetch_community_recipe_detail(recipe_id, lang=lang))
+        _emit(command="community.show", ok=True, as_json=as_json, data=detail)
+    except Exception as exc:
+        _handle_error("community.show", exc, as_json=as_json)
+
+
+@community_app.command("import")
+def cmd_community_import(
+    recipe_id: str = typer.Argument(..., help="xBloom 公开配方库 ID。"),
+    output: Path | None = typer.Option(None, "-o", "--output", help="保存为本地 YAML 配方文件。"),
+    normalize: bool = typer.Option(
+        True, "--normalize/--no-normalize", help="自动对齐 float32 研磨提交门。"
+    ),
+    lang: str = typer.Option("zh", "--lang"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    cfg = load_config()
+    try:
+        detail = asyncio.run(community_service.fetch_community_recipe_detail(recipe_id, lang=lang))
+        recipe, notes = community_service.convert_community_detail_to_recipe(
+            detail, water_source=cfg.water_source, auto_normalize=normalize
+        )
+        yaml_text = yaml.safe_dump(
+            recipe.model_dump(mode="json"), sort_keys=False, allow_unicode=True
+        )
+        if output is not None:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(yaml_text, encoding="utf-8")
+        _emit(
+            command="community.import",
+            ok=True,
+            as_json=as_json,
+            data={
+                "recipe": recipe.model_dump(mode="json"),
+                "conversion_notes": notes,
+                "output_path": str(output) if output else None,
+            },
+            human_summary=yaml_text,
+        )
+    except Exception as exc:
+        _handle_error("community.import", exc, as_json=as_json)
 
 
 @data_app.command("init")

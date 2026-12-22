@@ -51,4 +51,4 @@ xbar recipe schema > knowledge/schemas/recipe.schema.json
 
 ## 四、贡献脱敏蓝牙轨迹（用于离线回归测试）
 
-如果你完成了 [docs/home-mac-verification.md](docs/home-mac-verification.md) 中的 `H1–H6` 真机验收，欢迎将 `local_traces/` 中捕获的 JSONL 轨迹脱敏（替换真实序列号、BLE UUID）后提交至 `tests/fixtures/traces/`，帮助社区防范固件差异回归。
+如果你完成了 [docs/hardware-verification.md](docs/hardware-verification.md) 中的 `H1–H6` 真机验收，欢迎将 `local_traces/` 中捕获的 JSONL 轨迹脱敏（替换真实序列号、BLE UUID）后提交至 `tests/fixtures/traces/`，帮助社区防范固件差异回归。

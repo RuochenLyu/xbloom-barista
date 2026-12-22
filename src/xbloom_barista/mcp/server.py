@@ -14,7 +14,7 @@ from typing import Any
 from ..config import load_config
 from ..i18n import resolve_lang
 from ..knowledge_base.loader import KnowledgeBase
-from ..services import brew_service, journal_service, recipe_service
+from ..services import brew_service, community_service, journal_service, recipe_service
 
 
 def build_mcp_server() -> Any:
@@ -123,8 +123,15 @@ def build_mcp_server() -> Any:
         )
 
     @mcp.tool()
-    def kb_list_recipes(lang: str | None = None) -> str:
-        """列出知识库中经过 CI 校验的精选冲煮方案与通用原型 / List curated brew recipes & archetypes."""
+    def kb_list_recipes(
+        group: str | None = None,
+        dripper: str | None = None,
+        ratio: float | None = None,
+        pours: int | None = None,
+        tag: str | None = None,
+        lang: str | None = None,
+    ) -> str:
+        """列出并筛选知识库中经过 CI 校验的精选冲煮方案与通用原型 / List & filter curated brew recipes."""
         cfg = load_config()
         eff_lang = resolve_lang(lang, cfg.language)
         kb = KnowledgeBase()
@@ -138,6 +145,7 @@ def build_mcp_server() -> Any:
                         "dripper": r.dripper,
                         "dose_g": r.dose_g,
                         "ratio": r.ratio,
+                        "pour_count": len(r.pours),
                         "tags": r.tags,
                     }
                     for r in kb.list_archetypes()
@@ -149,10 +157,44 @@ def build_mcp_server() -> Any:
                         "dripper": r.dripper,
                         "dose_g": r.dose_g,
                         "ratio": r.ratio,
+                        "pour_count": len(r.pours),
                         "tags": r.tags,
                     }
-                    for r in kb.list_recipes()
+                    for r in kb.list_recipes(
+                        group=group, dripper=dripper, ratio=ratio, pours=pours, tag=tag
+                    )
                 ],
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+
+    @mcp.tool()
+    async def community_search(
+        query: str = "",
+        source: str | None = None,
+        limit: int = 8,
+        lang: str = "zh",
+    ) -> str:
+        """免登录检索 xBloom 官方与公开社区配方库 / Search xBloom public official & community recipes."""
+        items = await community_service.search_community_recipes(
+            query, lang=lang, source=source, limit=limit
+        )
+        return json.dumps({"recipes": items}, ensure_ascii=False, indent=2)
+
+    @mcp.tool()
+    async def community_get_recipe(recipe_id: str, lang: str = "zh") -> str:
+        """获取 xBloom 公开配方库单条配方的完整分段参数并转为校验通过的 xbar 配方 / Fetch & convert hub recipe."""
+        cfg = load_config()
+        detail = await community_service.fetch_community_recipe_detail(recipe_id, lang=lang)
+        recipe, notes = community_service.convert_community_detail_to_recipe(
+            detail, water_source=cfg.water_source, auto_normalize=True
+        )
+        return json.dumps(
+            {
+                "detail": detail,
+                "converted_recipe": recipe.model_dump(mode="json"),
+                "conversion_notes": notes,
             },
             ensure_ascii=False,
             indent=2,

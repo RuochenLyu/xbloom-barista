@@ -1,0 +1,60 @@
+schema_version: 1
+id: recipe-1-17-double-bloom-single-main
+name: 1:17 双闷蒸大水柱三段式
+device: xbloom-studio
+dripper: omni
+dose_g: 15
+ratio: 17.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 48
+  rpm: 110
+pours:
+  - label: bloom-1
+    volume_ml: 50
+    temperature: 92
+    flow_ml_s: 3.0
+    pattern: spiral
+    pause_s: 20
+    agitate_before: false
+    agitate_after: false
+  - label: bloom-2
+    volume_ml: 50
+    temperature: 91
+    flow_ml_s: 3.0
+    pattern: spiral
+    pause_s: 20
+    agitate_before: false
+    agitate_after: false
+  - label: single-main-pour
+    volume_ml: 155
+    temperature: 90
+    flow_ml_s: 3.2
+    pattern: spiral
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - 1-17
+  - double-bloom
+  - three-pour
+  - light
+  - ultra-light
+  - chunked-pour
+  - omni
+  - hot
+provenance:
+  source: curated
+  author: xbloom-barista
+  method: double-bloom-single-main
+  verified_on_hardware: false
+  target_profile: 高萃取率、极佳甜感与饱满顺滑的连续水位质感
+  rationale: 双段 50mL 闷蒸彻底排气并均匀浸润偏细粉床（48 格），随后一段连续 155mL 主注水（线协议自动拆分为 127+28 mL 子块）维持稳定液柱与恒定热能。
+notes: 适合新鲜出烘（3–10 天）排气旺盛的浅烘豆，以及想测试 >127 mL 单段自动分块注水的场景。
+i18n:
+  en:
+    name: 1:17 Double Bloom · Single Main Pour
+    target_profile: High extraction yield, dense sweetness, and silky texture from a continuous thermal column
+    rationale: Two 50 mL bloom pulses degas and saturate a finer 48 grind evenly before a single 155 mL main pour (wire-chunked 127+28 mL) holds steady slurry heat.
+    notes: Ideal for fresh light roasts (3–10 days off roast) with heavy CO2.

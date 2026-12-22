@@ -1,0 +1,85 @@
+schema_version: 1
+id: recipe-nordic-ultra-light-1-18-six-pour
+name: 1:18 北欧极浅烘 · 高萃六段花茶式
+device: xbloom-studio
+dripper: omni
+dose_g: 15
+ratio: 18.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 52
+  rpm: 120
+pours:
+  - label: bloom
+    volume_ml: 45
+    temperature: 95
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 40
+    agitate_before: false
+    agitate_after: false
+  - label: pulse-2
+    volume_ml: 45
+    temperature: 95
+    flow_ml_s: 3.1
+    pattern: spiral
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: pulse-3
+    volume_ml: 45
+    temperature: 94
+    flow_ml_s: 3.1
+    pattern: circular
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: pulse-4
+    volume_ml: 45
+    temperature: 94
+    flow_ml_s: 3.0
+    pattern: spiral
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: pulse-5
+    volume_ml: 45
+    temperature: 93
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: tea-finish
+    volume_ml: 45
+    temperature: 92
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - 1-18
+  - six-pour
+  - ultra-light
+  - nordic
+  - high-extraction
+  - clarity
+  - washed
+  - omni
+  - hot
+provenance:
+  source: curated
+  author: xbloom-barista
+  method: nordic-1-18-six-pour
+  verified_on_hardware: false
+  target_profile: 极高萃取率与优雅花茶质地，彻底打开极浅烘高硬豆的甜感与细腻果酸
+  rationale: 北欧风格极浅烘豆结构极硬、溶解度低，常规 1:15–1:16 容易尖酸空洞；拉长至 1:18（270mL）并拆分六段 45mL 高温脉冲（95→92°C）配 120 RPM，充分拔高萃取率且保持晶莹干净。
+notes: 专攻北欧极浅烘（如 Tim Wendelboe、La Cabra、April、Sey 等风格）或高海拔超硬水洗豆；中烘豆不建议使用。
+i18n:
+  en:
+    name: 1:18 Nordic Ultra-Light · High-Extraction 6-Pour
+    target_profile: Ultra-clean floral tea texture with fully developed sweetness from dense Nordic light roasts
+    rationale: Very light, high-density coffees under-extract easily at 1:15–1:16; six 45 mL pulses at 1:18 (270 mL), 95→92°C, and 120 RPM push extraction yield cleanly.
+    notes: Tailored for ultra-light Nordic-style roasts and dense washed Gesha/SL28/Ethiopian lots.

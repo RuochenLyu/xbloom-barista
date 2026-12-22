@@ -1,0 +1,62 @@
+schema_version: 1
+id: recipe-indonesia-mandheling-wet-hulled
+name: 印尼曼特宁湿刨深烘 · 奶油可可低苦三段式
+device: xbloom-studio
+dripper: omni
+dose_g: 16
+ratio: 14.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 67
+  rpm: 60
+pours:
+  - label: bloom
+    volume_ml: 44
+    temperature: 86
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 30
+    agitate_before: false
+    agitate_after: false
+  - label: creamy-mid
+    volume_ml: 90
+    temperature: 85
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: cocoa-finish
+    volume_ml: 90
+    temperature: 84
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - indonesia
+  - mandheling
+  - sumatra
+  - wet-hulled
+  - dark
+  - medium-dark
+  - 1-14
+  - low-bitterness
+  - omni
+  - hot
+provenance:
+  source: curated
+  author: xbloom-barista
+  method: wet-hulled-low-temp-3pour
+  verified_on_hardware: false
+  target_profile: 醇厚黑巧克力、甜香料与奶油般顺滑回甘，克制湿刨豆的焦苦与土腥杂味
+  rationale: 苏门答腊湿刨法豆体疏松且烘焙偏深，67 格粗磨 + 60 RPM 放大脂感醇厚度，86→84°C 低温三段避免萃出刺喉焦苦。
+notes: 适用于黄金曼特宁、林东曼特宁或巴西中深烘黑巧风格豆款。
+i18n:
+  en:
+    name: Indonesia Mandheling Wet-Hulled · Creamy Cocoa 3-Pour
+    target_profile: Lush dark chocolate, sweet cedar spice, and creamy body with restrained bitterness
+    rationale: Porous wet-hulled dark roasts shine at coarse 67 grind, 60 RPM body-focused feed, and gentle 86→84°C three-pour extraction.
+    notes: Ideal for Golden/Lintong Mandheling and chocolate-forward dark roasts.

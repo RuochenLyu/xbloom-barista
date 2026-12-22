@@ -1,0 +1,52 @@
+schema_version: 1
+id: recipe-fast-two-pour-sweet-1-14
+name: 1:14 快速二段式 · 浓郁顺滑日常版
+device: xbloom-studio
+dripper: omni
+dose_g: 15
+ratio: 14.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 56
+  rpm: 90
+pours:
+  - label: bloom
+    volume_ml: 50
+    temperature: 91
+    flow_ml_s: 3.0
+    pattern: spiral
+    pause_s: 30
+    agitate_before: false
+    agitate_after: false
+  - label: single-main
+    volume_ml: 160
+    temperature: 90
+    flow_ml_s: 3.2
+    pattern: circular
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - 1-14
+  - two-pour
+  - fast
+  - sweet
+  - rich
+  - medium
+  - omni
+  - hot
+provenance:
+  source: curated
+  author: xbloom-barista
+  method: fast-two-pour-1-14
+  verified_on_hardware: false
+  target_profile: 高浓度顺滑甜感、出杯极快、几乎不会过萃发涩的通勤效率配方
+  rationale: 50mL 闷蒸后一段 160mL（线层自动分块 127+33 mL）完成 1:14（210mL）萃取，总冲煮时长约 2 分钟，非常适合早间快速出杯或怕苦的中烘日常口粮豆。
+notes: 若用于浅烘豆且觉得略淡，可将研磨调细至 50–52 格并将水温提高至 93°C。
+i18n:
+  en:
+    name: 1:14 Fast 2-Pour · Rich Smooth Everyday
+    target_profile: Concentrated smooth sweetness with rapid drawdown and ultra-low astringency risk
+    rationale: A 50 mL bloom followed by a single 160 mL main pour (wire-chunked 127+33 mL) finishes in ~2 minutes with plush body at 1:14.
+    notes: Ideal weekday time-saver for medium/medium-light daily drivers; grind finer (50–52) and raise to 93°C for very light beans.

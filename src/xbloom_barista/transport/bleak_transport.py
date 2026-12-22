@@ -26,7 +26,7 @@ def _import_bleak() -> tuple[Any, Any]:
             ErrorCode.E_BLE_UNAVAILABLE,
             "Real BLE transport requires the optional 'ble' dependencies (`bleak`).",
             exit_code=ExitCode.DEVICE_UNAVAILABLE,
-            hint="Install BLE extras on your home Mac: `pip install -e '.[ble]'`.",
+            hint="Install BLE extras: `pip install -e '.[ble]'`.",
         ) from exc
     return BleakClient, BleakScanner
 
@@ -67,8 +67,8 @@ class BleakTransport:
                     f"Bluetooth scan failed: {msg}",
                     exit_code=ExitCode.DEVICE_UNAVAILABLE,
                     hint=(
-                        "Check macOS System Settings > Privacy & Security > Bluetooth for your terminal app. "
-                        "If running remotely, prefer a Rex GUI terminal session over plain SSH."
+                        "Check macOS System Settings > Privacy & Security > Bluetooth for your terminal app "
+                        "(CoreBluetooth requires Bluetooth permission in an interactive terminal session)."
                     ),
                 ) from exc
             raise XBarError(

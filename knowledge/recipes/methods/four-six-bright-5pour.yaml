@@ -1,0 +1,77 @@
+schema_version: 1
+id: recipe-four-six-bright-5pour
+name: 4:6 改良法 · 酸质明亮五段式
+device: xbloom-studio
+dripper: omni
+dose_g: 15
+ratio: 15.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 58
+  rpm: 90
+pours:
+  - label: phase1-bright-bloom
+    volume_ml: 55
+    temperature: 93
+    flow_ml_s: 3.0
+    pattern: spiral
+    pause_s: 40
+    agitate_before: false
+    agitate_after: false
+  - label: phase1-bright-balance
+    volume_ml: 35
+    temperature: 93
+    flow_ml_s: 3.0
+    pattern: spiral
+    pause_s: 30
+    agitate_before: false
+    agitate_after: false
+  - label: phase2-strength-1
+    volume_ml: 45
+    temperature: 92
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 25
+    agitate_before: false
+    agitate_after: false
+  - label: phase2-strength-2
+    volume_ml: 45
+    temperature: 91
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 25
+    agitate_before: false
+    agitate_after: false
+  - label: phase2-strength-3
+    volume_ml: 45
+    temperature: 90
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - four-six
+  - 4-6
+  - bright
+  - acidity
+  - light
+  - washed
+  - omni
+  - hot
+  - five-pour
+provenance:
+  source: curated
+  author: xbloom-barista (inspired by Tetsu Kasuya 4:6 method)
+  method: four-six-bright-5pour
+  verified_on_hardware: false
+  target_profile: 活泼明亮果酸、干净柑橘调性与有结构感的中段浓度
+  rationale: 前 40%（90mL）改为 55 + 35 mL 长前短后配比凸显明亮酸质，与甜感版 4:6（35+55）形成直观对照；后 60% 保持 3×45 mL 脉冲稳住甜感托底。
+notes: 适合肯尼亚、卢旺达、埃塞水洗等主打活泼果酸的浅烘单品豆。
+i18n:
+  en:
+    name: 4:6 Method Adapted · Bright Acidity 5-Pour
+    target_profile: Lively fruit acidity, crisp citrus lift, and structured sweetness
+    rationale: Reverses the first 40% (90 mL) to 55 + 35 mL to emphasize vibrant acidity, paired with three 45 mL strength pulses and a 93→90°C taper.
+    notes: Companion to the sweet 4:6 variant; tailored for bright washed African and high-elevation light roasts.

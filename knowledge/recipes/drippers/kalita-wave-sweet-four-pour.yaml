@@ -1,0 +1,68 @@
+schema_version: 1
+id: recipe-kalita-wave-sweet-four-pour
+name: Kalita 蛋糕滤杯 · 柔和圆润甜感四段式
+device: xbloom-studio
+dripper: other
+dose_g: 15
+ratio: 16.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 57
+  rpm: 80
+pours:
+  - label: bloom
+    volume_ml: 45
+    temperature: 92
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 35
+    agitate_before: false
+    agitate_after: false
+  - label: wave-2
+    volume_ml: 65
+    temperature: 92
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 18
+    agitate_before: false
+    agitate_after: false
+  - label: wave-3
+    volume_ml: 65
+    temperature: 91
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 18
+    agitate_before: false
+    agitate_after: false
+  - label: wave-finish
+    volume_ml: 65
+    temperature: 90
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - kalita
+  - flat-bottom
+  - other
+  - 1-16
+  - four-pour
+  - sweet
+  - balanced
+  - hot
+provenance:
+  source: curated
+  author: xbloom-barista
+  method: kalita-wave-four-pour
+  verified_on_hardware: false
+  target_profile: 高度均衡、酸甜圆润如丝绒般平顺的平底蛋糕杯经典口感
+  rationale: Kalita Wave 155/185 三孔平底滤杯下水略缓于 V60，使用 57 格研磨、80 RPM 与 3.0 mL/s 稳流绕圈注水防止底部堵孔，最大化甜感均匀度。
+notes: 适用于搭配通用底座（dripper=other）的 Kalita Wave 155/185 或 Origami 配蛋糕滤纸。
+i18n:
+  en:
+    name: Kalita Wave Flat-Bottom · Velvety Sweet 4-Pour
+    target_profile: Even, velvety sweetness and rounded balance characteristic of flat-bottom wave brewers
+    rationale: Steady 3.0 mL/s circular pours at 57 grind and 80 RPM prevent flat-bottom clogging while maximizing extraction uniformity.
+    notes: Designed for Kalita Wave 155/185 or Origami with wave paper on the universal dock (dripper=other).

@@ -1,0 +1,76 @@
+schema_version: 1
+id: recipe-omni-iced-1-12-five-pour
+name: Omni 1:12 冰咖啡五段式（配 100g 冰）
+device: xbloom-studio
+dripper: omni
+dose_g: 15
+ratio: 12.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 50
+  rpm: 100
+pours:
+  - label: bloom
+    volume_ml: 40
+    temperature: 93
+    flow_ml_s: 3.0
+    pattern: spiral
+    pause_s: 35
+    agitate_before: false
+    agitate_after: false
+  - label: iced-pulse-2
+    volume_ml: 35
+    temperature: 92
+    flow_ml_s: 3.0
+    pattern: spiral
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: iced-pulse-3
+    volume_ml: 35
+    temperature: 91
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: iced-pulse-4
+    volume_ml: 35
+    temperature: 90
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: iced-finish
+    volume_ml: 35
+    temperature: 89
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - iced
+  - 1-12
+  - five-pour
+  - flash-brew
+  - popular
+  - omni
+  - light
+  - light-medium
+provenance:
+  source: curated
+  author: xbloom-barista
+  method: omni-iced-1-12-five-pour
+  verified_on_hardware: false
+  target_profile: 芳香立体、果酸明快、加 100g 冰块后总液量 280mL（~1:18.7 冰爽感）的经典五段冰手冲
+  rationale: 对标 xBloom Studio 热门 1:12（15g / 180mL）五段式冰咖啡结构：较 1:10 略多 30mL 热萃水量，在五段精细脉冲下更易拉高浅烘豆的甜感与完整花果层次，同时避免浓缩段过萃发苦。
+notes: 物理准备提醒：冲煮前在接液杯/分享壶预先放入 90–110 g 实心冰块，冲完轻摇融冰即可饮用。
+i18n:
+  en:
+    name: Omni 1:12 Iced Coffee 5-Pour (Over 100g Ice)
+    target_profile: Aromatic, vibrant flash-brewed iced coffee with full sweetness and ~280 mL total liquid over ice
+    rationale: Five short pulses (40 + 4x35 = 180 mL) at 1:12 extract sweeter fruit layers than tighter 1:10 pours while tapering 93→89°C to keep the finish crisp.
+    notes: Pre-load 90–110 g solid ice in the server before starting; swirl after drawdown.

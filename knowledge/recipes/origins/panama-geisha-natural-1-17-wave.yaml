@@ -1,0 +1,79 @@
+schema_version: 1
+id: recipe-panama-geisha-natural-1-17-wave
+name: 巴拿马日晒瑰夏 · 1:17 五段波浪花果型
+device: xbloom-studio
+dripper: omni
+dose_g: 15
+ratio: 17.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 57
+  rpm: 120
+pours:
+  - label: floral-bloom
+    volume_ml: 45
+    temperature: 93
+    flow_ml_s: 3.0
+    pattern: spiral
+    pause_s: 30
+    agitate_before: false
+    agitate_after: false
+  - label: wave-2
+    volume_ml: 55
+    temperature: 92
+    flow_ml_s: 3.1
+    pattern: circular
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: wave-3
+    volume_ml: 55
+    temperature: 91
+    flow_ml_s: 3.1
+    pattern: spiral
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: wave-4
+    volume_ml: 50
+    temperature: 90
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: cool-perfume-tail
+    volume_ml: 50
+    temperature: 88
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - panama
+  - geisha
+  - gesha
+  - natural
+  - light
+  - 1-17
+  - five-pour
+  - high-rpm
+  - floral
+  - omni
+  - hot
+provenance:
+  source: curated
+  author: xbloom-barista
+  method: 1-17-five-pour-geisha-wave
+  verified_on_hardware: false
+  target_profile: 橙花、水蜜桃、热带百香果与丝绸般干净绵长的花香余韵
+  rationale: 日晒瑰夏兼具浓郁热带果甜与细腻白花香，1:17 五段配 120 RPM 打开高扬花香，尾段温和降温至 88°C 锁住蜜桃甜感而不带发酵杂味。
+notes: 适用于巴拿马日晒瑰夏、厄瓜多尔/哥伦比亚日晒或蜜处理瑰夏。
+i18n:
+  en:
+    name: Panama Natural Geisha · 1:17 5-Pour Wave Floral
+    target_profile: Orange blossom, ripe peach, passionfruit aromatics, and a silky lingering floral finish
+    rationale: Pairs 120 RPM clarity with five wave pulses at 1:17 (255 mL), stepping down to 88°C on the final pour to keep natural Geisha florals crystal clear.
+    notes: Tailored for natural or honey Panama, Ecuador, and Colombia Geisha lots.

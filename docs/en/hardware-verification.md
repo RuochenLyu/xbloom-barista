@@ -1,14 +1,14 @@
-# Home Mac Hardware Setup & Verification Guide (`H0–H6`)
+# Hardware Setup & Staged Verification Guide (`H0–H6`)
 
-[简体中文](../home-mac-verification.md) | English
+[简体中文](../hardware-verification.md) | English
 
-Use this checklist when deploying `xbloom-barista` onto the home Mac sitting in the same room as your **xBloom Studio**.
+Use this checklist when connecting `xbloom-barista` to a physical **xBloom Studio** over Bluetooth LE for the first time.
 
 > **Safety First**: Always be physically present near the machine during BLE hardware verification (especially H3+). `xbar brew load` only arms the machine and never sends start/hot-water commands, but keep water tank, dripper, and cup ready anyway.
 
 ---
 
-## 1. Initial Setup on Home Mac
+## 1. Installation & Bluetooth Configuration
 
 ```bash
 git clone https://github.com/RuochenLyu/xbloom-barista.git
@@ -21,7 +21,7 @@ uv pip install -e ".[ble,community,mcp,dev]"
 pytest
 ```
 
-Configure the home Mac's local transport preference (outside the repo, in `~/.xbloom-barista/config.toml`):
+Configure your local preferences outside the repo in `~/.xbloom-barista/config.toml`:
 
 ```toml
 default_transport = "ble"
@@ -30,10 +30,9 @@ default_dripper = "omni"
 language = "zh"                # "zh" (default) or "en"
 ```
 
-### macOS Bluetooth & Remote Execution Notes
+### Bluetooth Notes
 - **Official App Exclusivity**: xBloom Studio BLE allows only **one** central connection at a time. Fully close/disconnect the `xBloom Coffee` mobile app before running BLE commands.
-- **macOS Bluetooth Permission (TCC)**: On first `xbar device scan --transport ble`, macOS will prompt for Bluetooth permission for your terminal app.
-- **Remote Triggering via Rex vs SSH**: Plain SSH sessions on macOS often cannot access CoreBluetooth due to TCC restrictions. Prefer running commands inside a **Rex GUI terminal session** on the home Mac, or pipe validated recipes via stdin (`xbar brew load - --transport ble --json < recipe.yaml`).
+- **macOS Bluetooth Permission (TCC)**: On first `xbar device scan --transport ble`, macOS will prompt for Bluetooth permission for your terminal app (check *System Settings → Privacy & Security → Bluetooth*).
 
 ---
 
@@ -41,11 +40,10 @@ language = "zh"                # "zh" (default) or "en"
 
 Stop immediately if any stage fails and capture logs/traces before proceeding.
 
-### H0 — Environment Pre-flight (Safe to Run Remotely)
-- [ ] `git rev-parse HEAD` matches the verified dev commit.
+### H0 — Environment Pre-flight
 - [ ] `xbar doctor --json` reports Python 3.12+, `bleak: true`, and `XBAR_HOME` writable.
 - [ ] Offline `pytest` passes 100%.
-- [ ] Phone `xBloom Coffee` app is closed/disconnected (when physically present).
+- [ ] Phone `xBloom Coffee` app is closed/disconnected.
 - [ ] Machine is powered on, water tank filled, dripper and empty cup placed.
 
 ### H1 — Read-Only BLE Handshake & Telemetry

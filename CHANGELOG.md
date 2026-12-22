@@ -6,14 +6,18 @@
 
 ### 新增
 - **中英文双语架构（默认简体中文）**：新增 `i18n.py` 轻量双语引擎，支持 `--lang zh|en`、`XBAR_LANG` 与 `~/.xbloom-barista/config.toml` 的 `language` 配置项；`doctor`、`refine`、配方校验、知识库检索与文档全面提供中文默认 + 英文镜像。
-- **开源冲煮方案数据体系**：新增 `knowledge/recipes/` 精选冲煮方案库（6 套经典技法/产区方案：4:6 五段式、耶加雪菲水洗、肯尼亚 SL28、巴拿马瑰夏 120 RPM、哥伦比亚粉红波旁、V60 日式急冷冰手冲），并将 `knowledge/archetypes/` 扩展至 10 套通用起点原型（新增 V60、低因豆、外置磨豆机免研磨 `8004`、官方 xPod）。
-- **数据 Schema 与贡献规范**：新增 `knowledge/SCHEMA.md`、`knowledge/schemas/recipe.schema.json`（CI 防漂移校验）、`CONTRIBUTING.md`、`SECURITY.md` 与 GitHub Issue/PR 模板。
-- **实时遥测监听与知识库浏览命令**：补齐 `xbar device watch`（对应真机验收 H2）、`xbar kb list`、`xbar kb recipes`、`xbar --version` 及 MCP 工具 `kb_list_recipes`。
-- **Wheel 打包与架构隔离测试**：支持在非可编辑安装中内置 `knowledge/` 数据，新增静态 AST 测试强制守护协议层导入隔离不变量。
+- **大规模开源冲煮方案库（41 套 CI 校验方案）**：
+  - 将 `knowledge/recipes/` 按 `methods/`（12 套）、`origins/`（10 套）、`iced/`（5 套）、`drippers/`（4 套）系统归档至 **31 套精选方案**，覆盖 1:17 五段式（均衡/粗磨甜感/120 RPM 清澈/V60/埃塞日晒/巴拿马瑰夏）、热门 1:12 & 1:10 冰咖啡五段式、Samo Bloom 低温闷蒸、4:6 酸/甜变体、1:18 北欧六段、1:14 快速二段、渗透流、18g 碳酸浸渍与 24g 双人分享壶；
+  - `knowledge/archetypes/` 扩展至 **10 套通用起点原型**（新增 V60、低因豆、外置磨豆机免研磨 `8004`、官方 xPod）；
+  - 新增双语总览索引 `knowledge/CATALOG.md` 与基于真实 xBloom Studio 官方统计更新的 CoT 选型矩阵。
+- **实时社区配方导入与个人偏好推荐**：修复 `xbar community search` 上游接口兼容性，新增 `xbar community show` / `xbar community import`（免登录导入 xBloom 2,000+ 官方/社区配方并自动转换校验）与 `config.toml` 的 `preferred_ratio` / `preferred_pours` 偏好加权推荐。
+- **数据 Schema 与开源治理规范**：新增 `knowledge/SCHEMA.md`、`knowledge/schemas/recipe.schema.json`（CI 防漂移校验）、`CONTRIBUTING.md`、`SECURITY.md`、`docs/hardware-verification.md` 与 GitHub Issue/PR 模板。
+- **实时遥测监听与筛选命令**：补齐 `xbar device watch`（对应 H2 验收）、`xbar kb list`、`xbar kb recipes --group/--ratio/--pours/--dripper/--tag`、`xbar --version` 及 MCP `kb_list_recipes` / `community_search` / `community_get_recipe`。
+- **Wheel 打包与架构隔离测试**：支持非可编辑安装内置 `knowledge/` 数据，新增静态 AST 测试强制守护协议层导入隔离不变量。
 
 ### 修复
-- 将 `.hypothesis/` 加入 `.gitignore`，避免属性测试本地缓存污染工作区。
-- 修正 `knowledge/devices/studio-j15.yaml` 中的双语结构并对齐 CI `ruff format --check` 与增强 lint 规则。
+- 修复 `BleakTransport` 异步通知任务引用防 GC 隐患，并将 `.hypothesis/` 加入 `.gitignore`。
+- 简化文档结构，统一离线模拟（`sim`）与蓝牙真机（`ble`）连接与验收说明（`docs/hardware-verification.md`）。
 
 ## [0.1.0] - 2026-12-22
 

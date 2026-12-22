@@ -1,0 +1,78 @@
+schema_version: 1
+id: recipe-colombia-anaerobic-coferment-18g
+name: 哥伦比亚厌氧 / 碳酸浸渍 · 18g 五段果糖型
+device: xbloom-studio
+dripper: omni
+dose_g: 18
+ratio: 15.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 56
+  rpm: 120
+pours:
+  - label: bloom
+    volume_ml: 54
+    temperature: 90
+    flow_ml_s: 3.0
+    pattern: spiral
+    pause_s: 25
+    agitate_before: false
+    agitate_after: false
+  - label: pulse-2
+    volume_ml: 54
+    temperature: 90
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 20
+    agitate_before: false
+    agitate_after: false
+  - label: pulse-3
+    volume_ml: 54
+    temperature: 89
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 20
+    agitate_before: false
+    agitate_after: false
+  - label: pulse-4
+    volume_ml: 54
+    temperature: 88
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 20
+    agitate_before: false
+    agitate_after: false
+  - label: candy-finish
+    volume_ml: 54
+    temperature: 87
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - colombia
+  - anaerobic
+  - carbonic-maceration
+  - co-ferment
+  - five-pour
+  - 1-15
+  - 18g
+  - high-dose
+  - omni
+  - hot
+provenance:
+  source: curated
+  author: xbloom-barista
+  method: 18g-5x54-cm-control
+  verified_on_hardware: false
+  target_profile: 饱满树莓软糖、百香果/荔枝果汁感与干净收尾，避免大粉量堵水或酒精苦涩
+  rationale: 参考竞赛级 18g 碳酸浸渍五段结构（5×54mL = 270mL，精准通过 18×15 提交门），用 120 RPM 保持颗粒干净，后两段切中心注水并降温至 87°C 防止过萃。
+notes: Omni 滤杯满载 18 g 高粉量方案，适合哥伦比亚天堂庄园、ONA CM 风格、热冲击与果味发酵批次。
+i18n:
+  en:
+    name: Colombia Anaerobic / CM · 18g 5-Pour Candy Fruit
+    target_profile: Vibrant raspberry-candy sweetness and juicy tropical fruit without boozy harshness
+    rationale: Five equal 54 mL pours (270 mL for 18 g at 1:15) with 120 RPM clarity and center-pour cooling to 87°C keep high-solubility CM/anaerobic lots clean.
+    notes: Full 18 g Omni capacity recipe ideal for carbonic maceration, thermal shock, and co-fermented lots.

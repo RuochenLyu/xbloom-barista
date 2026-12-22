@@ -2,7 +2,7 @@
 
 简体中文 | [English](en/architecture.md)
 
-本架构综合了在 Rex 协作会话中与 **Claude (`claude-fable-5-2`)**、**Codex (`gpt-6.3-astra`)** 的多模型方案讨论，并针对上游 `xbloom-py==0.8.0` 源码与社区 BLE 抓包事实进行了交叉核验。
+本文档记录 `xbloom-barista` 的分层架构与关键工程决策，协议细节均与 `xbloom-py==0.8.0` 及社区 BLE 抓包事实交叉核验。
 
 ## 分层架构
 
@@ -25,7 +25,7 @@ Antigravity / Claude Code / Codex
   字节级传输协议 (Transport)
     ├── SimTransport (敌意有状态固件模拟器，默认)
     ├── ReplayTransport (录制 BLE JSONL 轨迹离线回归)
-    └── BleakTransport (macOS CoreBluetooth Write Without Response)
+    └── BleakTransport (macOS / Linux CoreBluetooth / BlueZ Write Without Response)
 ```
 
 ## 架构决策记录（ADR）
@@ -39,5 +39,4 @@ Antigravity / Claude Code / Codex
 | **ADR-005** | 严格分离加载与启动（仅上膛模式；无 `load --start`；三层禁令防火墙拦截 `8002`/`4506`/`3500`/`4512`） | 上游 `xbloom-py.ble.build_brew_frames()` 会自动追加 `8002`（立即执行）。本项目显式拼装仅上膛帧并在写入前做字节级审查，MCP 绝不注册启动工具。 |
 | **ADR-006** | A/B/C 三槽全量清单同步 | 社区实测显示单槽写入可能令机器卡在 `RETRY` 且槽位无法可靠回读，三槽全量清单+确认哈希让状态完全可预测。 |
 | **ADR-007** | 共享知识库与精选方案入 Git（`knowledge/`，含双语 `i18n.en` 与 JSON Schema 防漂移）；个人数据严格置于仓库外 `XBAR_HOME`（ULID YAML + 可重建 SQLite） | 开源共享配方资产与个人隐私数据彻底解耦，同时避免个人备份时产生二进制 SQLite 冲突。 |
-| **ADR-008** | 双机协同研发：开发机跑离线 `sim`/`replay`，经 GitHub 同步到家用 Mac 跑真机 `ble`，远程触发优先经家用 Mac 的 Rex GUI 终端或 `stdin` 管道（`xbar brew load -`） | macOS TCC 会限制非 GUI SSH 会话访问 CoreBluetooth，而 Rex GUI 终端可干净继承蓝牙权限。 |
-| **ADR-009** | 中英文双语架构（默认简体中文 `zh`，完整支持 `en`）：人类文本按 `lang` 渲染，机器可读 JSON 键名、枚举与错误码保持英文稳定契约 | 兼顾中文用户日常交互体验与国际开源社区协作、自动化脚本与 Agent 契约稳定性。 |
+| **ADR-008** | 中英文双语架构（默认简体中文 `zh`，完整支持 `en`）：人类文本按 `lang` 渲染，机器可读 JSON 键名、枚举与错误码保持英文稳定契约 | 兼顾中文用户日常交互体验与国际开源社区协作、自动化脚本与 Agent 契约稳定性。 |

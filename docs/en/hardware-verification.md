@@ -27,6 +27,8 @@ Configure your local preferences outside the repo in `~/.xbloom-barista/config.t
 default_transport = "ble"
 water_source = "tank"          # "tank" (500 mL hard cap) or "plumbed"
 default_dripper = "omni"
+preferred_ratio = 17.0         # Optional personal favorite ratio
+preferred_pours = 5            # Optional personal favorite pour count
 language = "zh"                # "zh" (default) or "en"
 ```
 
@@ -78,4 +80,4 @@ Stop immediately if any stage fails and capture logs/traces before proceeding.
 - [ ] Verify `>127 mL` single-pour chunking.
 - [ ] Verify `RT` and `BP` temperature display.
 - [ ] Verify full 3-slot preset sync (`xbar preset plan` → `xbar preset sync --confirm <hash>`).
-- [ ] Sanitize and commit captured JSONL traces into `tests/fixtures/traces/` for offline CI regression!
+- [ ] Run `xbar trace sanitize local_traces/h3-load.jsonl -o tests/fixtures/traces/h3-load-sanitized.jsonl --json` (recomputes valid CRC16) and contribute sanitized traces to `tests/fixtures/traces/` for offline CI regression!

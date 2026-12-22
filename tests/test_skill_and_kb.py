@@ -101,12 +101,35 @@ def test_bilingual_knowledge_base_search_show_and_mirrors() -> None:
     for zh_rel, en_rel in [
         ("README.md", "README.en.md"),
         ("docs/architecture.md", "docs/en/architecture.md"),
+        ("docs/cli-and-mcp.md", "docs/en/cli-and-mcp.md"),
         ("docs/hardware-verification.md", "docs/en/hardware-verification.md"),
         ("CONTRIBUTING.md", "docs/en/contributing.md"),
         ("SECURITY.md", "docs/en/security.md"),
     ]:
         assert (REPO_ROOT / zh_rel).is_file(), f"Missing doc: {zh_rel}"
         assert (REPO_ROOT / en_rel).is_file(), f"Missing English doc mirror: {en_rel}"
+
+    # Verify all relative markdown file links across root, docs/, and knowledge/ resolve
+    md_files = [
+        REPO_ROOT / "README.md",
+        REPO_ROOT / "README.en.md",
+        REPO_ROOT / "CONTRIBUTING.md",
+        REPO_ROOT / "SECURITY.md",
+        *sorted((REPO_ROOT / "docs").rglob("*.md")),
+        *sorted((REPO_ROOT / "knowledge").rglob("*.md")),
+    ]
+    for md_path in md_files:
+        content = md_path.read_text(encoding="utf-8")
+        for target in re.findall(r"\]\(([^)]+)\)", content):
+            if target.startswith(("http://", "https://", "mailto:", "#")):
+                continue
+            rel_part = target.split("#", 1)[0]
+            if not rel_part:
+                continue
+            resolved = (md_path.parent / rel_part).resolve()
+            assert resolved.exists(), (
+                f"Broken relative markdown link '{target}' in {md_path.relative_to(REPO_ROOT)}"
+            )
 
 
 def test_agent_skill_frontmatter_and_reference_links_exist() -> None:

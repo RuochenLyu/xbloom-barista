@@ -17,13 +17,14 @@
 
 ### 核心冲煮字段（强校验）
 - `schema_version`: 固定为 `1`
-- `id`: 全局唯一 slug（小写字母、数字、连字符）
+- `id`: 全局唯一安全标识符（仅限 `[A-Za-z0-9._-]`，禁止路径穿越；建议小写字母、数字、连字符）
 - `name`: 默认**简体中文**方案名称（简洁可读，建议包含风味或技法定位）
 - `device`: 固定为 `xbloom-studio`
 - `dripper`: `omni` | `other` | `xpod` | `tea`
 - `dose_g`: 整数粉量（克），须落入对应滤杯范围（`omni`: `5..18`、`xpod`: `15`、`other`: `5..25`）
-- `ratio`: 粉水比分母（`5.0..25.0`，如 `16.0` 表示 `1:16`）
+- `ratio`: 粉水比分母（`5.0..25.0`，步进 `0.1`，如 `16.0` 表示 `1:16`）
 - `bypass_ml`: 当前版本必须为 `0`
+- `ice_g`: 冰手冲预置冰量（可选整数克，`0..300`，所有冰萃方案推荐填写）
 - `grinder`:
   - 启用研磨：`enabled: true`，`size: 1..80`，`rpm: 60..120`（步进 `10`）
   - 免研磨/外置磨豆机：`enabled: false`，`size: null`，`rpm: null`
@@ -37,6 +38,7 @@
 
 ### 开源整理与双语字段（社区方案必填）
 - `tags`: 检索标签列表（中英通用小写英文关键词为主，如 `["washed", "light", "omni", "hot", "floral"]`）
+- `suitability`: 可选结构化适用性元数据（`roast_levels`、`processes`、`brew_style`，供两阶段推荐引擎精确匹配）
 - `provenance`:
   - `source`: `archetype` 或 `curated`
   - `author`: 整理者或方法论署名（如 `xbloom-barista`、`Tetsu Kasuya inspired`）
@@ -65,6 +67,10 @@ xbar recipe validate knowledge/recipes/<your-recipe>.yaml
 # 2. 编译检查蓝牙线帧（确认 contains_start_opcode == false）
 xbar recipe compile knowledge/recipes/<your-recipe>.yaml --show-packets --json
 
-# 3. 运行全量测试套件（自动校验所有 knowledge 配方与双语元数据）
+# 3. 验证可按 YAML id 查阅并导出
+xbar kb show <your-recipe-id>
+xbar kb export <your-recipe-id>
+
+# 4. 运行全量测试套件（自动校验所有 knowledge 配方与双语元数据）
 pytest
 ```

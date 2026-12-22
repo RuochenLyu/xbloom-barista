@@ -6,7 +6,7 @@
 
 ## 一、核心工程不变量（绝不可破坏）
 
-1. **安全边界**：`load` / `preset sync` 绝不可发出任何启动/出水/研磨执行指令（`8002`、`4506`、`3500`、`4512`）。所有出站字节帧必须经过 `protocol/inspector.py` 的防火墙检查。
+1. **安全边界**：`load` / `preset sync` 绝不可发出任何启动/恢复/执行指令（`8002`、`4506`、`3500`、`4512`、`40524`）。所有出站字节帧必须经过 `protocol/inspector.py` 的防火墙检查。
 2. **协议隔离**：仅 `src/xbloom_barista/protocol/xbloom_adapter.py` 与 `src/xbloom_barista/services/community_service.py` 允许导入 `xbloom`；`bleak` 仅允许在 `src/xbloom_barista/transport/bleak_transport.py` 内延迟导入（由自动化测试强制验证）。
 3. **独立二次校验**：绝不盲信上游编码器，所有编译后的配方帧必须经 `protocol/inspector.py` 独立反解并验证固件 `float32` 研磨提交门。
 4. **个人数据与隐私隔离**：切勿提交个人豆子日志、冲煮记录、本机 CoreBluetooth UUID 或未脱敏的真实设备序列号。
@@ -41,7 +41,7 @@ xbar recipe schema > knowledge/schemas/recipe.schema.json
 
 1. 通用起点原型放 `knowledge/archetypes/`（`id: archetype-<slug>`），特定产区/品种/经典技法放 `knowledge/recipes/`（`id: recipe-<slug>`）。
 2. 提供清晰的中文主字段（`name`、`notes`、`provenance.target_profile`、`provenance.rationale`）、`tags` 检索标签，以及完整的 `i18n.en` 英文对照块。
-3. **诚实标注 `provenance.verified_on_hardware`**：未在真实 xBloom Studio 上实际冲煮验证过请务必填 `false`；如已实测，欢迎同时填写 `firmware_version`。
+3. 冰手冲方案请填写 `ice_g`（预置冰量克数），并**诚实标注 `provenance.verified_on_hardware`**：未在真实 xBloom Studio 上实际冲煮验证过请务必填 `false`；如已实测，欢迎同时填写 `firmware_version`。
 4. 提交前运行校验命令确认零错误：
    ```bash
    xbar recipe validate knowledge/recipes/<your-recipe>.yaml
@@ -51,4 +51,10 @@ xbar recipe schema > knowledge/schemas/recipe.schema.json
 
 ## 四、贡献脱敏蓝牙轨迹（用于离线回归测试）
 
-如果你完成了 [docs/hardware-verification.md](docs/hardware-verification.md) 中的 `H1–H6` 真机验收，欢迎将 `local_traces/` 中捕获的 JSONL 轨迹脱敏（替换真实序列号、BLE UUID）后提交至 `tests/fixtures/traces/`，帮助社区防范固件差异回归。
+如果你完成了 [docs/hardware-verification.md](docs/hardware-verification.md) 中的 `H1–H6` 真机验收，欢迎先用内置脱敏命令清理真实序列号并重算合法 CRC16：
+
+```bash
+xbar trace sanitize local_traces/h3-load.jsonl -o tests/fixtures/traces/h3-load-sanitized.jsonl --json
+```
+
+脱敏后的轨迹可直接用于 `ReplayTransport` 与 CI 离线回归，帮助社区防范固件差异问题。

@@ -27,6 +27,8 @@ pytest
 default_transport = "ble"
 water_source = "tank"          # "tank"（水箱 500 mL 硬限）或 "plumbed"（直饮管路）
 default_dripper = "omni"
+preferred_ratio = 17.0         # 可选：个人偏爱粉水比
+preferred_pours = 5            # 可选：个人偏爱注水段数
 language = "zh"                # "zh"（默认）或 "en"
 ```
 
@@ -78,4 +80,4 @@ language = "zh"                # "zh"（默认）或 "en"
 - [ ] 验证单段 `>127 mL` 自动分块注水行为。
 - [ ] 验证 `RT`（室温）与 `BP`（沸点）在机身的显示与水温行为。
 - [ ] 验证 A/B/C 三槽全量预设同步（`xbar preset plan` → `xbar preset sync --confirm <hash>`）。
-- [ ] 将捕获的 JSONL 轨迹脱敏（替换真实序列号/UUID）后提交至 `tests/fixtures/traces/` 用于 CI 离线回归！
+- [ ] 使用 `xbar trace sanitize local_traces/h3-load.jsonl -o tests/fixtures/traces/h3-load-sanitized.jsonl --json` 脱敏并重算 CRC16 后，提交至 `tests/fixtures/traces/` 用于 CI 离线回归！

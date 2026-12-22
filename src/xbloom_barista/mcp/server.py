@@ -70,13 +70,16 @@ async def _run_async(fn: Callable[[], Awaitable[dict[str, Any]]]) -> str:
 
 def build_mcp_server() -> Any:
     try:
-        from mcp.server.fastmcp import FastMCP  # type: ignore[import-not-found]
-    except ImportError as exc:
-        raise RuntimeError(
-            "The optional 'mcp' extra is required to run `xbar-mcp`. Install via `pip install -e '.[mcp]'`."
-        ) from exc
+        from mcp.server.mcpserver import MCPServer as _ServerCls  # type: ignore[import-not-found]
+    except ImportError:
+        try:
+            from mcp.server.fastmcp import FastMCP as _ServerCls  # type: ignore[import-not-found]
+        except ImportError as exc:
+            raise RuntimeError(
+                "The optional 'mcp' extra is required to run `xbar-mcp`. Install via `pip install -e '.[mcp]'`."
+            ) from exc
 
-    mcp = FastMCP("xbloom-barista")
+    mcp = _ServerCls("xbloom-barista")
 
     @mcp.tool()
     def doctor(lang: str | None = None, redact: bool = False) -> str:

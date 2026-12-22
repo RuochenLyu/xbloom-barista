@@ -15,7 +15,10 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def _extract_tool_json(result: object) -> dict:
-    # FastMCP call_tool returns a list of Content blocks or a tuple (contents, raw)
+    # mcp 2.x CallToolResult exposes `.content`; mcp 1.x returns list[ContentBlock] or (list, raw)
+    content = getattr(result, "content", None)
+    if content is not None:
+        result = content
     if isinstance(result, tuple):
         result = result[0]
     if isinstance(result, list) and result:

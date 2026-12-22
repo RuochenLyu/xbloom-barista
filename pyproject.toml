@@ -22,12 +22,6 @@ classifiers = [
     "Topic :: Home Automation",
     "Topic :: Utilities",
 ]
-
-[project.urls]
-Homepage = "https://github.com/RuochenLyu/xbloom-barista"
-Repository = "https://github.com/RuochenLyu/xbloom-barista"
-Issues = "https://github.com/RuochenLyu/xbloom-barista/issues"
-Documentation = "https://github.com/RuochenLyu/xbloom-barista#readme"
 dependencies = [
     "xbloom-py==0.8.0",
     "pydantic>=2.7",
@@ -60,6 +54,12 @@ all = [
 [project.scripts]
 xbar = "xbloom_barista.cli.main:app"
 xbar-mcp = "xbloom_barista.mcp.server:main"
+
+[project.urls]
+Homepage = "https://github.com/RuochenLyu/xbloom-barista"
+Repository = "https://github.com/RuochenLyu/xbloom-barista"
+Issues = "https://github.com/RuochenLyu/xbloom-barista/issues"
+Documentation = "https://github.com/RuochenLyu/xbloom-barista#readme"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/xbloom_barista"]

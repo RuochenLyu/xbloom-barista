@@ -1,8 +1,9 @@
-"""Independent pure-Python xBloom Studio wire-frame parser, CRC16 verifier, and safety guard.
+"""Independent pure-Python xBloom Studio wire-frame parser, CRC16 verifier, sanitizer, and safety guard.
 
 Does NOT import ``xbloom-py``! This provides an independent second opinion to
 cross-check frames encoded by ``xbloom_adapter.py`` and verify firmware constraints
-(including exact IEEE-754 float32 grind-size commit gate and forbidden-opcode guards).
+(including exact IEEE-754 float32 grind-size commit gate, slot blob decoding, and
+forbidden-opcode guards).
 """
 
 from __future__ import annotations
@@ -43,6 +44,12 @@ OPCODE_NAMES: dict[int, str] = {
     spec.NOTIFY_WEIGHT_2: "NOTIFY_WEIGHT",
     spec.NOTIFY_BLOOM: "NOTIFY_BLOOM",
     spec.NOTIFY_ENJOY: "NOTIFY_ENJOY",
+    spec.NOTIFY_BREW_ABANDONED: "NOTIFY_BREW_ABANDONED",
+    spec.NOTIFY_BREW_PAUSED: "NOTIFY_BREW_PAUSED",
+    spec.NOTIFY_BREW_RESUMED: "NOTIFY_BREW_RESUMED",
+    8203: "NOTIFY_FAULT_8203",
+    8204: "NOTIFY_FAULT_8204",
+    40517: "NOTIFY_FAULT_40517",
 }
 
 
@@ -124,7 +131,7 @@ def parse_frame(raw: bytes) -> ParsedFrame:
 
 
 def build_inbound_frame(opcode: int, payload: bytes = b"", *, status: int = 0x01) -> bytes:
-    """Build a valid 58 02 device->host notification/reply frame (used by SimTransport)."""
+    """Build a valid 58 02 device->host notification/reply frame (used by SimTransport & sanitizer)."""
     total_len = 12 + len(payload)
     body = (
         bytes([0x58, 0x02, 0x07])
@@ -135,6 +142,71 @@ def build_inbound_frame(opcode: int, payload: bytes = b"", *, status: int = 0x01
     )
     crc = crc16_kermit(body)
     return body + struct.pack("<H", crc)
+
+
+def sanitize_frame(raw: bytes, *, replacement_serial: str = "XBJ15REDACTED") -> tuple[bytes, bool]:
+    """Redact real device serial numbers in inbound 40521 MachineInfo frames and recompute CRC16.
+
+    Returns ``(frame_bytes, was_redacted)``. Non-MachineInfo frames are returned untouched.
+    """
+    try:
+        pf = parse_frame(raw)
+    except Exception:
+        return raw, False
+    if (
+        pf.direction != "inbound"
+        or pf.opcode != spec.NOTIFY_MACHINE_INFO
+        or not pf.crc_valid
+        or len(pf.payload) < 13
+    ):
+        return raw, False
+
+    payload = bytearray(pf.payload)
+    redacted_serial = replacement_serial.encode("ascii")[:13].ljust(13, b"\x00")
+    if bytes(payload[0:13]) == redacted_serial:
+        return raw, False
+    payload[0:13] = redacted_serial
+    body = raw[:10] + bytes(payload)
+    new_crc = crc16_kermit(body)
+    return body + struct.pack("<H", new_crc), True
+
+
+def decode_cup_range_payload(payload: bytes) -> tuple[float, float]:
+    """Independently decode 8104 cup weight range payload ``(max_g, min_g)``."""
+    if len(payload) != 8:
+        raise ValueError(f"Expected 8-byte 8104 payload, got {len(payload)} bytes.")
+    max_g, min_g = struct.unpack("<ff", payload)
+    return float(max_g), float(min_g)
+
+
+def decode_slot_write_payload(payload: bytes) -> dict[str, Any]:
+    """Independently decode 11510 slot write payload ``[slot_idx, flags, recipe_blob...]``.
+
+    Slot flag byte layout (verified against xbloom-py ``slot_flags``):
+      - Bit 4 (``0x10``): scale ON
+      - Lower nibble: ``0x02`` = grinder ON, ``0x04`` = grinder OFF
+    """
+    if len(payload) < 9:
+        raise ValueError(f"11510 slot payload too short ({len(payload)} bytes < 9).")
+    slot_idx = payload[0]
+    flags = payload[1]
+    lower = flags & 0x0F
+    if lower == 0x02:
+        grinder_flag: bool | None = True
+    elif lower == 0x04:
+        grinder_flag = False
+    else:
+        grinder_flag = None
+    blob = payload[2:]
+    decoded_blob = decode_recipe_blob(blob)
+    return {
+        "slot_index": slot_idx,
+        "flags": flags,
+        "scale_on": bool(flags & 0x10),
+        "grinder_on": grinder_flag,
+        "blob_len": len(blob),
+        "recipe": decoded_blob,
+    }
 
 
 def decode_recipe_blob(blob: bytes) -> dict[str, Any]:
@@ -168,9 +240,6 @@ def decode_recipe_blob(blob: bytes) -> dict[str, Any]:
 
     for offset in range(0, data_len, 4):
         b0, b1, b2, b3 = body[offset : offset + 4]
-        # Timing block identifier:
-        # b1 == 0x00 AND (b0 == 0 or b0 >= 197 representing -59..-1) AND b3 in 30..35 (or >=10)
-        # Whereas SubStep has b0 in 1..127 and b1 in {20, 40..95, 98} (never 0!).
         is_timing = (b1 == 0) and (b0 == 0 or b0 >= 197)
         if not is_timing:
             if not (1 <= b0 <= spec.POUR_WIRE_CHUNK_MAX_ML):
@@ -234,12 +303,18 @@ def assert_safe_frames(
 ) -> list[ParsedFrame]:
     """Final byte-level safety firewall executed before any frame hits a transport.
 
-    Parses every raw frame, checks CRC16, rejects ANY forbidden start/execute opcode,
-    and rejects ANY opcode outside ``allowed_opcodes``.
+    Parses every raw frame, asserts outbound direction and valid CRC16, rejects ANY
+    forbidden start/execute/resume opcode, and rejects ANY opcode outside ``allowed_opcodes``.
     """
     parsed_list: list[ParsedFrame] = []
     for idx, raw in enumerate(frames):
         parsed = parse_frame(raw)
+        if parsed.direction != "outbound":
+            raise XBarError(
+                ErrorCode.E_WIRE_ROUNDTRIP,
+                f"Frame #{idx} ({parsed.opcode_name}) has non-outbound header direction '{parsed.direction}'.",
+                exit_code=ExitCode.INTERNAL_ERROR,
+            )
         if not parsed.crc_valid:
             raise XBarError(
                 ErrorCode.E_WIRE_ROUNDTRIP,
@@ -249,7 +324,7 @@ def assert_safe_frames(
         if parsed.opcode in spec.FORBIDDEN_START_OPCODES:
             raise XBarError(
                 ErrorCode.E_SAFETY_FORBIDDEN_OPCODE,
-                f"Blocked forbidden start/execute opcode {parsed.opcode} ({parsed.opcode_name}) in '{operation}' plan.",
+                f"Blocked forbidden start/execute/resume opcode {parsed.opcode} ({parsed.opcode_name}) in '{operation}' plan.",
                 exit_code=ExitCode.SAFETY_REJECTED,
                 hint="Load and preset plans are strictly arm-only and must never emit hot-water start commands.",
             )

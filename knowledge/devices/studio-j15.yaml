@@ -23,8 +23,9 @@ ble:
 grinder:
   burr: "48mm 不锈钢锥刀 + 抗静电离子发生器 (48mm stainless steel conical with anti-static ionizer)"
   wire_range: [1, 80]
-  micron_approx_range: [180, 1050]
-  micron_per_step_approx: 18.5
+  burr_adjustment_um_per_step_official: 18.75
+  particle_size_approx_range_um: [180, 1050]
+  particle_size_avg_um_per_step_approx: 11.0
   rpm_range: [60, 120]
   rpm_step: 10
   machine_info_report_offset: 30

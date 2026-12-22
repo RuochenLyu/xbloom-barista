@@ -4,7 +4,7 @@
 
 ## Grind Scale (Wire 1–80)
 - **Physical burrs**: 48mm stainless steel conical burrs with anti-static ionizer.
-- **Step resolution**: ~18–19 µm per click (~180 µm at 1 up to ~1050 µm at 80).
+- **Step resolution**: Official mechanical burr adjustment is ~`18.75 µm` per click; empirical effective particle range across wire steps `1–80` spans roughly `180–1050 µm` (non-linear, averaging ~`11 µm/step`).
 - **Recommended starting zones (Omni Dripper 2, 15–16 g)**:
   - Iced pour-over (1:10 over ice): `46–52`
   - Washed light roast (florals/clarity): `52–57`

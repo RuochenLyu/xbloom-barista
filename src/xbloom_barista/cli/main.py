@@ -18,17 +18,19 @@ from typing import Any
 
 import typer
 import yaml
+from pydantic import ValidationError
 from rich.console import Console
 from rich.table import Table
 
 from .. import __version__
-from ..config import AppConfig, load_config
+from ..config import AppConfig, WaterSource, load_config
 from ..domain.errors import ErrorCode, ExitCode, XBarError
 from ..domain.models import Recipe, TastingBalance
 from ..i18n import Language, resolve_lang, t
 from ..knowledge_base.loader import KnowledgeBase
 from ..services import brew_service, community_service, journal_service, recipe_service
 from ..storage.journal import JournalStore
+from ..transport.replay import sanitize_trace_file
 
 app = typer.Typer(
     name="xbar",
@@ -42,7 +44,8 @@ preset_app = typer.Typer(help="规划与同步 A/B/C 三槽全量机身预设清
 bean_app = typer.Typer(help="管理位于 XBAR_HOME 的个人咖啡豆档案。")
 journal_app = typer.Typer(help="查看冲煮历史与记录品鉴反馈。")
 kb_app = typer.Typer(help="查询项目内置的双语 xBloom Studio 咖啡知识库与精选冲煮方案。")
-community_app = typer.Typer(help="检索 xBloom 公开社区配方库（可选联网）。")
+community_app = typer.Typer(help="检索 xBloom 公开社区配方库（可选联网，需安装 [community]）。")
+trace_app = typer.Typer(help="处理与脱敏 BLE 抓包轨迹文件（重算有效 CRC16）。")
 data_app = typer.Typer(help="初始化或重建 XBAR_HOME 本地数据索引。")
 
 app.add_typer(device_app, name="device")
@@ -53,6 +56,7 @@ app.add_typer(bean_app, name="bean")
 app.add_typer(journal_app, name="journal")
 app.add_typer(kb_app, name="kb")
 app.add_typer(community_app, name="community")
+app.add_typer(trace_app, name="trace")
 app.add_typer(data_app, name="data")
 
 console = Console(stderr=False)
@@ -90,6 +94,19 @@ def _eff_lang(cfg: AppConfig, cmd_lang: str | None = None) -> Language:
     return resolve_lang(cmd_lang or _GLOBAL_LANG, cfg.language)
 
 
+def _resolve_water_source(cfg: AppConfig, override: str | None) -> WaterSource:
+    if override is None:
+        return cfg.water_source
+    cleaned = override.strip().lower()
+    if cleaned not in ("tank", "plumbed"):
+        raise XBarError(
+            ErrorCode.E_CONFIG,
+            f"Invalid --water-source value {override!r}; expected 'tank' or 'plumbed'.",
+            exit_code=ExitCode.VALIDATION_ERROR,
+        )
+    return cleaned  # type: ignore[return-value]
+
+
 def _emit(
     *,
     command: str,
@@ -101,16 +118,19 @@ def _emit(
     warnings: list[Any] | None = None,
     errors: list[Any] | None = None,
     human_summary: str | None = None,
+    raw_human: bool = False,
     exit_code: int = ExitCode.OK,
 ) -> None:
+    warning_list = warnings or []
+    error_list = errors or []
     envelope: dict[str, Any] = {
         "schema_version": "1.0",
         "ok": ok,
         "command": command,
         "request_id": f"req_{uuid.uuid4().hex[:8]}",
         "data": data,
-        "warnings": warnings or [],
-        "errors": errors or [],
+        "warnings": warning_list,
+        "errors": error_list,
     }
     if transport is not None:
         envelope["transport"] = transport
@@ -120,15 +140,28 @@ def _emit(
     if as_json:
         sys.stdout.write(json.dumps(envelope, ensure_ascii=False, indent=2) + "\n")
     else:
-        if human_summary:
-            console.print(human_summary)
+        if human_summary is not None:
+            if raw_human:
+                console.print(human_summary, markup=False, highlight=False)
+            else:
+                console.print(human_summary)
         elif ok:
             console.print_json(json.dumps(data, ensure_ascii=False))
         else:
-            for e in errors or []:
-                err_console.print(f"[red][{e.get('code', 'ERROR')}][/red] {e.get('message')}")
+            for e in error_list:
+                err_console.print(
+                    f"[red][{e.get('code', 'ERROR')}][/red] {e.get('message')}",
+                    highlight=False,
+                )
                 if e.get("hint"):
-                    err_console.print(f"  [yellow]Hint:[/yellow] {e['hint']}")
+                    err_console.print(f"  [yellow]Hint:[/yellow] {e['hint']}", highlight=False)
+        for w in warning_list:
+            if isinstance(w, dict):
+                w_code = w.get("code", "WARN")
+                w_msg = w.get("message") or json.dumps(w, ensure_ascii=False)
+                err_console.print(f"[yellow][{w_code}][/yellow] {w_msg}", highlight=False)
+            else:
+                err_console.print(f"[yellow][WARN][/yellow] {w}", highlight=False)
     if exit_code != ExitCode.OK:
         raise typer.Exit(code=int(exit_code))
 
@@ -147,6 +180,24 @@ def _handle_error(
             errors=[exc.to_dict()],
             exit_code=exc.exit_code,
         )
+    if isinstance(exc, ValidationError):
+        errs = [
+            {
+                "code": ErrorCode.E_SCHEMA.value,
+                "field": ".".join(str(p) for p in err.get("loc", ())),
+                "message": err.get("msg", str(exc)),
+                "retryable": False,
+            }
+            for err in exc.errors()
+        ]
+        _emit(
+            command=command,
+            ok=False,
+            as_json=as_json,
+            transport=transport,
+            errors=errs,
+            exit_code=ExitCode.VALIDATION_ERROR,
+        )
     _emit(
         command=command,
         ok=False,
@@ -162,27 +213,35 @@ def _handle_error(
 # ---------------------------------------------------------------------------
 @app.command("doctor")
 def cmd_doctor(
+    redact: bool = typer.Option(
+        False,
+        "--redact",
+        help="脱敏本机路径与设备信息，便于分享排障 / Redact local paths & device info.",
+    ),
     lang: str | None = typer.Option(None, "--lang", help="输出语言: zh | en"),
     as_json: bool = typer.Option(False, "--json", help="输出结构化 JSON 信封。"),
 ) -> None:
-    cfg = load_config()
-    eff_lang = _eff_lang(cfg, lang)
-    info = brew_service.run_doctor(cfg, lang=eff_lang)
-    summary = t(
-        "doctor.summary",
-        eff_lang,
-        python_version=info["python_version"],
-        home_dir=info["home_dir"],
-        home_writable=info["home_writable"],
-        default_transport=info["default_transport"],
-        water_source=info["water_source"],
-        language=info["language"],
-        bleak=info["extras"]["bleak"],
-        aiohttp=info["extras"]["aiohttp"],
-        mcp=info["extras"]["mcp"],
-        unverified_hardware_count=info["unverified_hardware_count"],
-    )
-    _emit(command="doctor", ok=True, as_json=as_json, data=info, human_summary=summary)
+    try:
+        cfg = load_config()
+        eff_lang = _eff_lang(cfg, lang)
+        info = brew_service.run_doctor(cfg, lang=eff_lang, redact=redact)
+        summary = t(
+            "doctor.summary",
+            eff_lang,
+            python_version=info["python_version"],
+            home_dir=info["home_dir"],
+            home_writable=info["home_writable"],
+            default_transport=info["default_transport"],
+            water_source=info["water_source"],
+            language=info["language"],
+            bleak=info["extras"]["bleak"],
+            aiohttp=info["extras"]["aiohttp"],
+            mcp=info["extras"]["mcp"],
+            unverified_hardware_count=info["unverified_hardware_count"],
+        )
+        _emit(command="doctor", ok=True, as_json=as_json, data=info, human_summary=summary)
+    except Exception as exc:
+        _handle_error("doctor", exc, as_json=as_json)
 
 
 @app.command("context")
@@ -193,9 +252,9 @@ def cmd_context(
     lang: str | None = typer.Option(None, "--lang", help="输出语言: zh | en"),
     as_json: bool = typer.Option(False, "--json", help="输出结构化 JSON 信封。"),
 ) -> None:
-    cfg = load_config()
-    eff_lang = _eff_lang(cfg, lang)
     try:
+        cfg = load_config()
+        eff_lang = _eff_lang(cfg, lang)
         ctx = journal_service.build_agent_context(
             cfg,
             bean_id=bean,
@@ -214,9 +273,9 @@ def cmd_refine(
     lang: str | None = typer.Option(None, "--lang", help="输出语言: zh | en"),
     as_json: bool = typer.Option(False, "--json", help="输出结构化 JSON 信封。"),
 ) -> None:
-    cfg = load_config()
-    eff_lang = _eff_lang(cfg, lang)
     try:
+        cfg = load_config()
+        eff_lang = _eff_lang(cfg, lang)
         suggestion = journal_service.suggest_refinement(cfg, brew_id, lang=eff_lang)
         data = suggestion.model_dump(mode="json")
         summary = t(
@@ -247,8 +306,8 @@ def cmd_device_scan(
     scenario: str | None = typer.Option(None, "--scenario", help="模拟器故障/状态场景。"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    cfg = load_config()
     try:
+        cfg = load_config()
         kind, simulated, devices = asyncio.run(
             brew_service.scan_devices(
                 cfg, cli_transport=transport, timeout_s=timeout, scenario=scenario
@@ -266,6 +325,40 @@ def cmd_device_scan(
         _handle_error("device.scan", exc, as_json=as_json, transport=transport)
 
 
+def _run_device_info(
+    *,
+    command: str,
+    transport: str | None,
+    address: str | None,
+    scenario: str | None,
+    replay_trace: Path | None,
+    record_trace: Path | None,
+    as_json: bool,
+) -> None:
+    try:
+        cfg = load_config()
+        kind, simulated, info = asyncio.run(
+            brew_service.get_device_info(
+                cfg,
+                cli_transport=transport,
+                address=address,
+                scenario=scenario,
+                replay_trace=replay_trace,
+                record_trace=record_trace,
+            )
+        )
+        _emit(
+            command=command,
+            ok=True,
+            as_json=as_json,
+            transport=kind,
+            simulated=simulated,
+            data=info,
+        )
+    except Exception as exc:
+        _handle_error(command, exc, as_json=as_json, transport=transport)
+
+
 @device_app.command("info")
 def cmd_device_info(
     transport: str | None = typer.Option(None, "--transport", help="传输层: sim | ble | replay"),
@@ -279,28 +372,15 @@ def cmd_device_info(
     ),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    cfg = load_config()
-    try:
-        kind, simulated, info = asyncio.run(
-            brew_service.get_device_info(
-                cfg,
-                cli_transport=transport,
-                address=address,
-                scenario=scenario,
-                replay_trace=replay_trace,
-                record_trace=record_trace,
-            )
-        )
-        _emit(
-            command="device.info",
-            ok=True,
-            as_json=as_json,
-            transport=kind,
-            simulated=simulated,
-            data=info,
-        )
-    except Exception as exc:
-        _handle_error("device.info", exc, as_json=as_json, transport=transport)
+    _run_device_info(
+        command="device.info",
+        transport=transport,
+        address=address,
+        scenario=scenario,
+        replay_trace=replay_trace,
+        record_trace=record_trace,
+        as_json=as_json,
+    )
 
 
 @device_app.command("status")
@@ -310,7 +390,8 @@ def cmd_device_status(
     scenario: str | None = typer.Option(None, "--scenario"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    cmd_device_info(
+    _run_device_info(
+        command="device.status",
         transport=transport,
         address=address,
         scenario=scenario,
@@ -334,8 +415,8 @@ def cmd_device_watch(
     ),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    cfg = load_config()
     try:
+        cfg = load_config()
         kind, simulated, result = asyncio.run(
             brew_service.watch_device_events(
                 cfg,
@@ -371,12 +452,12 @@ def cmd_recipe_validate(
     lang: str | None = typer.Option(None, "--lang", help="输出语言: zh | en"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    cfg = load_config()
-    eff_lang = _eff_lang(cfg, lang)
-    ws = (water_source or cfg.water_source).lower()
     try:
+        cfg = load_config()
+        eff_lang = _eff_lang(cfg, lang)
+        ws = _resolve_water_source(cfg, water_source)
         raw = recipe_service.read_recipe_raw(source)
-        recipe, report = recipe_service.validate_from_raw(raw, water_source=ws)  # type: ignore[arg-type]
+        recipe, report = recipe_service.validate_from_raw(raw, water_source=ws)
         if report.ok and recipe is not None:
             _emit(
                 command="recipe.validate",
@@ -427,12 +508,12 @@ def cmd_recipe_normalize(
     lang: str | None = typer.Option(None, "--lang", help="输出语言: zh | en"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    cfg = load_config()
-    eff_lang = _eff_lang(cfg, lang)
-    ws = (water_source or cfg.water_source).lower()
     try:
+        cfg = load_config()
+        eff_lang = _eff_lang(cfg, lang)
+        ws = _resolve_water_source(cfg, water_source)
         raw = recipe_service.read_recipe_raw(source)
-        normalized, adjustments, report = recipe_service.normalize_from_raw(raw, water_source=ws)  # type: ignore[arg-type]
+        normalized, adjustments, report = recipe_service.normalize_from_raw(raw, water_source=ws)
         yaml_text = yaml.safe_dump(
             normalized.model_dump(mode="json", exclude_defaults=False),
             sort_keys=False,
@@ -462,18 +543,19 @@ def cmd_recipe_normalize(
         _handle_error("recipe.normalize", exc, as_json=as_json)
 
 
-@recipe_app.command("compile")
-def cmd_recipe_compile(
-    source: str = typer.Argument(..., help="配方 YAML/JSON 文件路径，或 '-' 从 stdin 读取。"),
-    show_packets: bool = typer.Option(True, "--show-packets/--no-packets"),
-    water_source: str | None = typer.Option(None, "--water-source"),
-    as_json: bool = typer.Option(False, "--json"),
+def _run_recipe_compile(
+    *,
+    command: str,
+    source: str,
+    show_packets: bool,
+    water_source: str | None,
+    as_json: bool,
 ) -> None:
-    cfg = load_config()
-    ws = (water_source or cfg.water_source).lower()
     try:
+        cfg = load_config()
+        ws = _resolve_water_source(cfg, water_source)
         raw = recipe_service.read_recipe_raw(source)
-        _recipe, compiled, plan = recipe_service.compile_from_raw(raw, water_source=ws)  # type: ignore[arg-type]
+        _recipe, compiled, plan = recipe_service.compile_from_raw(raw, water_source=ws)
         payload: dict[str, Any] = {
             "compiled": compiled.model_dump(mode="json"),
             "plan": plan.model_dump(mode="json")
@@ -486,14 +568,30 @@ def cmd_recipe_compile(
             },
         }
         _emit(
-            command="recipe.compile",
+            command=command,
             ok=True,
             as_json=as_json,
             data=payload,
             warnings=[w.model_dump(mode="json") for w in compiled.validation.warnings],
         )
     except Exception as exc:
-        _handle_error("recipe.compile", exc, as_json=as_json)
+        _handle_error(command, exc, as_json=as_json)
+
+
+@recipe_app.command("compile")
+def cmd_recipe_compile(
+    source: str = typer.Argument(..., help="配方 YAML/JSON 文件路径，或 '-' 从 stdin 读取。"),
+    show_packets: bool = typer.Option(True, "--show-packets/--no-packets"),
+    water_source: str | None = typer.Option(None, "--water-source"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    _run_recipe_compile(
+        command="recipe.compile",
+        source=source,
+        show_packets=show_packets,
+        water_source=water_source,
+        as_json=as_json,
+    )
 
 
 @recipe_app.command("scale")
@@ -504,8 +602,8 @@ def cmd_recipe_scale(
     output: Path | None = typer.Option(None, "-o", "--output"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    cfg = load_config()
     try:
+        cfg = load_config()
         raw = recipe_service.read_recipe_raw(source)
         recipe = Recipe.model_validate(raw)
         scaled, adjustments = recipe_service.scale_recipe(
@@ -515,6 +613,7 @@ def cmd_recipe_scale(
             scaled.model_dump(mode="json"), sort_keys=False, allow_unicode=True
         )
         if output is not None:
+            output.parent.mkdir(parents=True, exist_ok=True)
             output.write_text(yaml_text, encoding="utf-8")
         _emit(
             command="recipe.scale",
@@ -552,9 +651,16 @@ def cmd_recipe_schema() -> None:
 @brew_app.command("plan")
 def cmd_brew_plan(
     source: str = typer.Argument(..., help="配方 YAML/JSON 文件路径，或 '-' 从 stdin 读取。"),
+    water_source: str | None = typer.Option(None, "--water-source"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    cmd_recipe_compile(source=source, show_packets=True, water_source=None, as_json=as_json)
+    _run_recipe_compile(
+        command="brew.plan",
+        source=source,
+        show_packets=True,
+        water_source=water_source,
+        as_json=as_json,
+    )
 
 
 @brew_app.command("load")
@@ -577,9 +683,9 @@ def cmd_brew_load(
     lang: str | None = typer.Option(None, "--lang", help="输出语言: zh | en"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    cfg = load_config()
-    eff_lang = _eff_lang(cfg, lang)
     try:
+        cfg = load_config()
+        eff_lang = _eff_lang(cfg, lang)
         raw = recipe_service.read_recipe_raw(source)
         kind, simulated, result = asyncio.run(
             brew_service.load_recipe_to_device(
@@ -601,11 +707,13 @@ def cmd_brew_load(
             "brew.load.summary",
             eff_lang,
             tag=tag,
+            state=result["state"],
             recipe_id=result["recipe_id"],
             dose_g=result["dose_g"],
             water_ml=result["water_ml"],
             grind_size=result["grind_size"],
             readback_grind=result["readback_grind"],
+            next_step=result["next_step"],
         )
         _emit(
             command="brew.load",
@@ -614,6 +722,7 @@ def cmd_brew_load(
             transport=kind,
             simulated=simulated,
             data=result,
+            warnings=result.get("warnings") or [],
             human_summary=summary,
         )
     except Exception as exc:
@@ -627,8 +736,8 @@ def cmd_brew_cancel(
     scenario: str | None = typer.Option(None, "--scenario"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    cfg = load_config()
     try:
+        cfg = load_config()
         kind, simulated, result = asyncio.run(
             brew_service.cancel_device_brew(
                 cfg, cli_transport=transport, address=address, scenario=scenario
@@ -655,9 +764,9 @@ def cmd_preset_plan(
     lang: str | None = typer.Option(None, "--lang", help="输出语言: zh | en"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    cfg = load_config()
-    eff_lang = _eff_lang(cfg, lang)
     try:
+        cfg = load_config()
+        eff_lang = _eff_lang(cfg, lang)
         data = brew_service.plan_preset_sync(cfg, manifest, lang=eff_lang)
         _emit(command="preset.plan", ok=True, as_json=as_json, data=data)
     except Exception as exc:
@@ -676,8 +785,8 @@ def cmd_preset_sync(
     scenario: str | None = typer.Option(None, "--scenario"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    cfg = load_config()
     try:
+        cfg = load_config()
         kind, simulated, data = asyncio.run(
             brew_service.sync_presets_to_device(
                 cfg,
@@ -696,6 +805,7 @@ def cmd_preset_sync(
             transport=kind,
             simulated=simulated,
             data=data,
+            warnings=data.get("warnings") or [],
         )
     except Exception as exc:
         _handle_error("preset.sync", exc, as_json=as_json, transport=transport)
@@ -706,18 +816,21 @@ def cmd_preset_list(
     lang: str | None = typer.Option(None, "--lang", help="输出语言: zh | en"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    cfg = load_config()
-    eff_lang = _eff_lang(cfg, lang)
-    snap = JournalStore(cfg).load_preset_snapshot()
-    _emit(
-        command="preset.list",
-        ok=True,
-        as_json=as_json,
-        data={
-            "last_synced_snapshot": snap,
-            "note": t("preset.list.note", eff_lang),
-        },
-    )
+    try:
+        cfg = load_config()
+        eff_lang = _eff_lang(cfg, lang)
+        snap = JournalStore(cfg).load_preset_snapshot()
+        _emit(
+            command="preset.list",
+            ok=True,
+            as_json=as_json,
+            data={
+                "last_synced_snapshot": snap,
+                "note": t("preset.list.note", eff_lang),
+            },
+        )
+    except Exception as exc:
+        _handle_error("preset.list", exc, as_json=as_json)
 
 
 # ---------------------------------------------------------------------------
@@ -728,8 +841,8 @@ def cmd_bean_add(
     source: str = typer.Argument(..., help="豆子 YAML/JSON 文件路径，或 '-' 从 stdin 读取。"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    cfg = load_config()
     try:
+        cfg = load_config()
         raw = recipe_service.read_recipe_raw(source)
         bean = journal_service.add_bean(cfg, raw)
         _emit(command="bean.add", ok=True, as_json=as_json, data=bean.model_dump(mode="json"))
@@ -742,45 +855,48 @@ def cmd_bean_list(
     lang: str | None = typer.Option(None, "--lang", help="输出语言: zh | en"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    cfg = load_config()
-    eff_lang = _eff_lang(cfg, lang)
-    beans = JournalStore(cfg).list_beans()
-    if not as_json:
-        title = "咖啡豆档案" if eff_lang == "zh" else "Coffee Beans"
-        cols = (
-            ("ID", "名称", "烘焙商", "处理法", "烘焙度", "养豆天数")
-            if eff_lang == "zh"
-            else ("ID", "Name", "Roaster", "Process", "Roast", "Days Off Roast")
-        )
-        table = Table(title=title)
-        for col in cols:
-            table.add_column(col)
-        for b in beans:
-            d = b.days_off_roast()
-            table.add_row(
-                b.id,
-                b.name,
-                b.roaster or "-",
-                b.process or "-",
-                b.roast_level,
-                str(d) if d is not None else "-",
+    try:
+        cfg = load_config()
+        eff_lang = _eff_lang(cfg, lang)
+        beans = JournalStore(cfg).list_beans()
+        if not as_json:
+            title = "咖啡豆档案" if eff_lang == "zh" else "Coffee Beans"
+            cols = (
+                ("ID", "名称", "烘焙商", "处理法", "烘焙度", "养豆天数")
+                if eff_lang == "zh"
+                else ("ID", "Name", "Roaster", "Process", "Roast", "Days Off Roast")
             )
-        console.print(table)
-        return
-    _emit(
-        command="bean.list",
-        ok=True,
-        as_json=True,
-        data={"beans": [b.model_dump(mode="json") for b in beans]},
-    )
+            table = Table(title=title)
+            for col in cols:
+                table.add_column(col)
+            for b in beans:
+                d = b.days_off_roast()
+                table.add_row(
+                    b.id,
+                    b.name,
+                    b.roaster or "-",
+                    b.process or "-",
+                    b.roast_level,
+                    str(d) if d is not None else "-",
+                )
+            console.print(table)
+            return
+        _emit(
+            command="bean.list",
+            ok=True,
+            as_json=True,
+            data={"beans": [b.model_dump(mode="json") for b in beans]},
+        )
+    except Exception as exc:
+        _handle_error("bean.list", exc, as_json=as_json)
 
 
 @bean_app.command("show")
 def cmd_bean_show(
     bean_id: str = typer.Argument(...), as_json: bool = typer.Option(False, "--json")
 ) -> None:
-    cfg = load_config()
     try:
+        cfg = load_config()
         bean = JournalStore(cfg).get_bean(bean_id)
         data = {**bean.model_dump(mode="json"), "days_off_roast": bean.days_off_roast()}
         _emit(command="bean.show", ok=True, as_json=as_json, data=data)
@@ -795,24 +911,27 @@ def cmd_journal_list(
     limit: int = typer.Option(20, "--limit"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    cfg = load_config()
-    brews = JournalStore(cfg).list_brews(
-        bean_id=bean, include_simulated=include_simulated, limit=limit
-    )
-    _emit(
-        command="journal.list",
-        ok=True,
-        as_json=as_json,
-        data={"brews": [b.model_dump(mode="json") for b in brews]},
-    )
+    try:
+        cfg = load_config()
+        brews = JournalStore(cfg).list_brews(
+            bean_id=bean, include_simulated=include_simulated, limit=limit
+        )
+        _emit(
+            command="journal.list",
+            ok=True,
+            as_json=as_json,
+            data={"brews": [b.model_dump(mode="json") for b in brews]},
+        )
+    except Exception as exc:
+        _handle_error("journal.list", exc, as_json=as_json)
 
 
 @journal_app.command("show")
 def cmd_journal_show(
     brew_id: str = typer.Argument(...), as_json: bool = typer.Option(False, "--json")
 ) -> None:
-    cfg = load_config()
     try:
+        cfg = load_config()
         brew = JournalStore(cfg).get_brew(brew_id)
         _emit(command="journal.show", ok=True, as_json=as_json, data=brew.model_dump(mode="json"))
     except Exception as exc:
@@ -829,12 +948,12 @@ def cmd_journal_feedback(
     bitterness: int = typer.Option(0, "--bitterness", min=-2, max=2),
     body: int = typer.Option(0, "--body", min=-2, max=2),
     defect: list[str] = typer.Option(
-        [], "--defect", help="可重复的缺陷标签（如 sour, bitter, astringent）。"
+        [], "--defect", help="可重复的缺陷标签（如 sour, bitter, astringent, channeling）。"
     ),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    cfg = load_config()
     try:
+        cfg = load_config()
         payload = {
             "overall": overall,
             "balance": TastingBalance(
@@ -855,7 +974,7 @@ def cmd_journal_feedback(
 
 
 # ---------------------------------------------------------------------------
-# kb & community & data
+# kb & community & trace & data
 # ---------------------------------------------------------------------------
 def _print_recipe_table(recipes: list[Recipe], *, title: str, lang: Language) -> None:
     cols = (
@@ -894,30 +1013,34 @@ def cmd_kb_list(
     lang: str | None = typer.Option(None, "--lang", help="输出语言: zh | en"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    cfg = load_config()
-    eff_lang = _eff_lang(cfg, lang)
-    entries = KnowledgeBase().list_entries(lang=eff_lang, category=category)
-    payload = [
-        {
-            "id": e.id,
-            "category": e.category,
-            "title": e.title,
-            "summary": e.summary,
-            "lang": e.lang,
-        }
-        for e in entries
-    ]
-    if not as_json:
-        title = "xBloom 咖啡知识库目录" if eff_lang == "zh" else "xBloom Knowledge Base"
-        cols = ("ID", "分类", "标题") if eff_lang == "zh" else ("ID", "Category", "Title")
-        table = Table(title=title)
-        for col in cols:
-            table.add_column(col)
-        for e in entries:
-            table.add_row(e.id, e.category, e.title)
-        console.print(table)
-        return
-    _emit(command="kb.list", ok=True, as_json=True, data={"lang": eff_lang, "entries": payload})
+    try:
+        cfg = load_config()
+        eff_lang = _eff_lang(cfg, lang)
+        entries = KnowledgeBase().list_entries(lang=eff_lang, category=category)
+        payload = [
+            {
+                "id": e.id,
+                "yaml_id": e.yaml_id,
+                "category": e.category,
+                "title": e.title,
+                "summary": e.summary,
+                "lang": e.lang,
+            }
+            for e in entries
+        ]
+        if not as_json:
+            title = "xBloom 咖啡知识库目录" if eff_lang == "zh" else "xBloom Knowledge Base"
+            cols = ("ID", "分类", "标题") if eff_lang == "zh" else ("ID", "Category", "Title")
+            table = Table(title=title)
+            for col in cols:
+                table.add_column(col)
+            for e in entries:
+                table.add_row(e.yaml_id or e.id, e.category, e.title)
+            console.print(table)
+            return
+        _emit(command="kb.list", ok=True, as_json=True, data={"lang": eff_lang, "entries": payload})
+    except Exception as exc:
+        _handle_error("kb.list", exc, as_json=as_json)
 
 
 @kb_app.command("search")
@@ -927,10 +1050,13 @@ def cmd_kb_search(
     lang: str | None = typer.Option(None, "--lang", help="输出语言: zh | en"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    cfg = load_config()
-    eff_lang = _eff_lang(cfg, lang)
-    hits = KnowledgeBase().search(query, lang=eff_lang, category=category)
-    _emit(command="kb.search", ok=True, as_json=as_json, data={"lang": eff_lang, "hits": hits})
+    try:
+        cfg = load_config()
+        eff_lang = _eff_lang(cfg, lang)
+        hits = KnowledgeBase().search(query, lang=eff_lang, category=category)
+        _emit(command="kb.search", ok=True, as_json=as_json, data={"lang": eff_lang, "hits": hits})
+    except Exception as exc:
+        _handle_error("kb.search", exc, as_json=as_json)
 
 
 @kb_app.command("archetypes")
@@ -938,28 +1064,31 @@ def cmd_kb_archetypes(
     lang: str | None = typer.Option(None, "--lang", help="输出语言: zh | en"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    cfg = load_config()
-    eff_lang = _eff_lang(cfg, lang)
-    archetypes = KnowledgeBase().list_archetypes()
-    if not as_json:
-        _print_recipe_table(
-            archetypes,
-            title="通用手冲原型配方 (Archetypes)" if eff_lang == "zh" else "Starter Archetypes",
-            lang=eff_lang,
+    try:
+        cfg = load_config()
+        eff_lang = _eff_lang(cfg, lang)
+        archetypes = KnowledgeBase().list_archetypes()
+        if not as_json:
+            _print_recipe_table(
+                archetypes,
+                title="通用手冲原型配方 (Archetypes)" if eff_lang == "zh" else "Starter Archetypes",
+                lang=eff_lang,
+            )
+            return
+        _emit(
+            command="kb.archetypes",
+            ok=True,
+            as_json=True,
+            data={
+                "lang": eff_lang,
+                "archetypes": [
+                    {**r.model_dump(mode="json"), "display_name": r.localized_name(eff_lang)}
+                    for r in archetypes
+                ],
+            },
         )
-        return
-    _emit(
-        command="kb.archetypes",
-        ok=True,
-        as_json=True,
-        data={
-            "lang": eff_lang,
-            "archetypes": [
-                {**r.model_dump(mode="json"), "display_name": r.localized_name(eff_lang)}
-                for r in archetypes
-            ],
-        },
-    )
+    except Exception as exc:
+        _handle_error("kb.archetypes", exc, as_json=as_json)
 
 
 @kb_app.command("recipes")
@@ -976,60 +1105,99 @@ def cmd_kb_recipes(
     lang: str | None = typer.Option(None, "--lang", help="输出语言: zh | en"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    cfg = load_config()
-    eff_lang = _eff_lang(cfg, lang)
-    recipes = KnowledgeBase().list_recipes(
-        group=group, dripper=dripper, ratio=ratio, pours=pours, tag=tag
-    )
-    if not as_json:
-        _print_recipe_table(
-            recipes,
-            title="精选冲煮方案库 (Curated Recipes)"
-            if eff_lang == "zh"
-            else "Curated Brew Recipes",
-            lang=eff_lang,
+    try:
+        cfg = load_config()
+        eff_lang = _eff_lang(cfg, lang)
+        recipes = KnowledgeBase().list_recipes(
+            group=group, dripper=dripper, ratio=ratio, pours=pours, tag=tag
         )
-        return
-    _emit(
-        command="kb.recipes",
-        ok=True,
-        as_json=True,
-        data={
-            "lang": eff_lang,
-            "count": len(recipes),
-            "recipes": [
-                {
-                    **r.model_dump(mode="json"),
-                    "display_name": r.localized_name(eff_lang),
-                    "pour_count": len(r.pours),
-                }
-                for r in recipes
-            ],
-        },
-    )
+        if not as_json:
+            _print_recipe_table(
+                recipes,
+                title="精选冲煮方案库 (Curated Recipes)"
+                if eff_lang == "zh"
+                else "Curated Brew Recipes",
+                lang=eff_lang,
+            )
+            return
+        _emit(
+            command="kb.recipes",
+            ok=True,
+            as_json=True,
+            data={
+                "lang": eff_lang,
+                "count": len(recipes),
+                "recipes": [
+                    {
+                        **r.model_dump(mode="json"),
+                        "display_name": r.localized_name(eff_lang),
+                        "pour_count": len(r.pours),
+                    }
+                    for r in recipes
+                ],
+            },
+        )
+    except Exception as exc:
+        _handle_error("kb.recipes", exc, as_json=as_json)
 
 
 @kb_app.command("show")
 def cmd_kb_show(
-    entry_id: str = typer.Argument(...),
+    entry_id: str = typer.Argument(..., help="条目相对路径 ID、文件名或 YAML 配方 id。"),
     lang: str | None = typer.Option(None, "--lang", help="输出语言: zh | en"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    cfg = load_config()
-    eff_lang = _eff_lang(cfg, lang)
     try:
+        cfg = load_config()
+        eff_lang = _eff_lang(cfg, lang)
         entry = KnowledgeBase().show(entry_id, lang=eff_lang)
         _emit(
-            command="kb.show", ok=True, as_json=as_json, data=entry, human_summary=entry["content"]
+            command="kb.show",
+            ok=True,
+            as_json=as_json,
+            data=entry,
+            human_summary=entry["content"],
+            raw_human=True,
         )
     except Exception as exc:
         _handle_error("kb.show", exc, as_json=as_json)
 
 
+@kb_app.command("export")
+def cmd_kb_export(
+    recipe_id: str = typer.Argument(..., help="精选方案或原型的 YAML id / 文件名 / 条目 ID。"),
+    output: Path | None = typer.Option(None, "-o", "--output", help="导出为本地 YAML 配方文件。"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    try:
+        _ = load_config()
+        indexed = KnowledgeBase().get_recipe(recipe_id)
+        yaml_text = indexed.path.read_text(encoding="utf-8")
+        if output is not None:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(yaml_text, encoding="utf-8")
+        _emit(
+            command="kb.export",
+            ok=True,
+            as_json=as_json,
+            data={
+                "id": indexed.recipe.id,
+                "entry_id": indexed.entry_id,
+                "source_kind": indexed.source_kind,
+                "output_path": str(output) if output else None,
+                "recipe": indexed.recipe.model_dump(mode="json"),
+            },
+            human_summary=yaml_text,
+            raw_human=True,
+        )
+    except Exception as exc:
+        _handle_error("kb.export", exc, as_json=as_json)
+
+
 @community_app.command("search")
 def cmd_community_search(
     query: str = typer.Argument("", help="搜索关键词（可留空按热度浏览）。"),
-    lang: str = typer.Option("zh", "--lang", help="查询语言: zh | en"),
+    lang: str | None = typer.Option(None, "--lang", help="查询语言: zh | en"),
     source: str | None = typer.Option(None, "--source", help="来源筛选: official | community"),
     sort: str = typer.Option("likes", "--sort", help="排序: likes | downloads | date"),
     cup: str | None = typer.Option(None, "--cup", help="滤杯筛选: Omni | xPod | Other"),
@@ -1037,10 +1205,12 @@ def cmd_community_search(
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
     try:
+        cfg = load_config()
+        eff_lang = _eff_lang(cfg, lang)
         items = asyncio.run(
             community_service.search_community_recipes(
                 query,
-                lang=lang,
+                lang=eff_lang,
                 source=source,
                 sort=sort,
                 cup_types=[cup] if cup else None,
@@ -1055,11 +1225,15 @@ def cmd_community_search(
 @community_app.command("show")
 def cmd_community_show(
     recipe_id: str = typer.Argument(..., help="xBloom 公开配方库 ID（来自 community search）。"),
-    lang: str = typer.Option("zh", "--lang"),
+    lang: str | None = typer.Option(None, "--lang"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
     try:
-        detail = asyncio.run(community_service.fetch_community_recipe_detail(recipe_id, lang=lang))
+        cfg = load_config()
+        eff_lang = _eff_lang(cfg, lang)
+        detail = asyncio.run(
+            community_service.fetch_community_recipe_detail(recipe_id, lang=eff_lang)
+        )
         _emit(command="community.show", ok=True, as_json=as_json, data=detail)
     except Exception as exc:
         _handle_error("community.show", exc, as_json=as_json)
@@ -1072,12 +1246,15 @@ def cmd_community_import(
     normalize: bool = typer.Option(
         True, "--normalize/--no-normalize", help="自动对齐 float32 研磨提交门。"
     ),
-    lang: str = typer.Option("zh", "--lang"),
+    lang: str | None = typer.Option(None, "--lang"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    cfg = load_config()
     try:
-        detail = asyncio.run(community_service.fetch_community_recipe_detail(recipe_id, lang=lang))
+        cfg = load_config()
+        eff_lang = _eff_lang(cfg, lang)
+        detail = asyncio.run(
+            community_service.fetch_community_recipe_detail(recipe_id, lang=eff_lang)
+        )
         recipe, notes = community_service.convert_community_detail_to_recipe(
             detail, water_source=cfg.water_source, auto_normalize=normalize
         )
@@ -1097,25 +1274,47 @@ def cmd_community_import(
                 "output_path": str(output) if output else None,
             },
             human_summary=yaml_text,
+            raw_human=True,
         )
     except Exception as exc:
         _handle_error("community.import", exc, as_json=as_json)
 
 
+@trace_app.command("sanitize")
+def cmd_trace_sanitize(
+    source: Path = typer.Argument(..., help="原始 BLE JSONL 抓包轨迹路径。"),
+    output: Path = typer.Option(
+        ..., "-o", "--output", help="脱敏后输出 JSONL 路径（重算有效 CRC16）。"
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    try:
+        summary = sanitize_trace_file(source, output)
+        _emit(command="trace.sanitize", ok=True, as_json=as_json, data=summary)
+    except Exception as exc:
+        _handle_error("trace.sanitize", exc, as_json=as_json)
+
+
 @data_app.command("init")
 def cmd_data_init(as_json: bool = typer.Option(False, "--json")) -> None:
-    cfg = load_config()
-    JournalStore(cfg).ensure_dirs()
-    _emit(
-        command="data.init",
-        ok=True,
-        as_json=as_json,
-        data={"home_dir": str(cfg.home_dir), "initialized": True},
-    )
+    try:
+        cfg = load_config()
+        JournalStore(cfg).ensure_dirs()
+        _emit(
+            command="data.init",
+            ok=True,
+            as_json=as_json,
+            data={"home_dir": str(cfg.home_dir), "initialized": True},
+        )
+    except Exception as exc:
+        _handle_error("data.init", exc, as_json=as_json)
 
 
 @data_app.command("reindex")
 def cmd_data_reindex(as_json: bool = typer.Option(False, "--json")) -> None:
-    cfg = load_config()
-    counts = JournalStore(cfg).reindex()
-    _emit(command="data.reindex", ok=True, as_json=as_json, data={"counts": counts})
+    try:
+        cfg = load_config()
+        counts = JournalStore(cfg).reindex()
+        _emit(command="data.reindex", ok=True, as_json=as_json, data={"counts": counts})
+    except Exception as exc:
+        _handle_error("data.reindex", exc, as_json=as_json)

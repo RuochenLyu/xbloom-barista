@@ -6,6 +6,7 @@ dripper: omni
 dose_g: 15
 ratio: 10.0
 bypass_ml: 0
+ice_g: 100
 grinder:
   enabled: true
   size: 48
@@ -46,12 +47,12 @@ provenance:
   author: xbloom-barista
   method: flash-iced-1-to-10
   verified_on_hardware: false
-  target_profile: 急冷锁香、果酸清脆立体、融冰后总液比约 1:16.7 的清爽冰手冲
+  target_profile: 急冷锁香、果酸清脆立体（150mL 热水 + 100g 冰，名义投入总液比 1:16.7，扣除持水实得约 220g）
   rationale: 冲煮前在分享壶预先放入 100 g 实心冰块，热水仅注 150 mL 浓缩萃取；通过 48 格偏细研磨与 20 s 段间停顿补偿水量减少带来的萃取率下降。
-notes: 物理准备提醒：冲煮前务必先在承接杯/分享壶内放入约 100 g 冰块（总液量约 250 mL）。
+notes: 物理准备提醒：冲煮前务必先在承接杯/分享壶内放入约 100 g 冰块（名义总投入 250 mL，扣除粉床持水后实得杯量约 220 g）。
 i18n:
   en:
     name: Iced Flash Pour-Over (Over 100g Ice)
-    target_profile: Crisp, aromatic flash-chilled iced pour-over with balanced ~1:16.7 total dilution after ice melt
+    target_profile: Crisp, aromatic flash-chilled iced pour-over (nominal 1:16.7 input with 100 g ice; ~220 g net yield)
     rationale: Place 100 g solid ice in the server before brewing 150 mL hot concentrate; finer grind (48) and 20 s inter-pour pause keep extraction yield up with less brewing water.
-    notes: Requires ~100 g ice pre-loaded in the carafe (total liquid ~250 mL).
+    notes: Requires ~100 g ice pre-loaded in the carafe (250 mL nominal input, ~220 g net yield after retention).

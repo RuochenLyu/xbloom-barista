@@ -44,7 +44,7 @@ async def test_load_arms_machine_never_sends_start_and_updates_grind() -> None:
     async with DeviceSession(sim, command_timeout_s=1.0) as session:
         outcome = await session.load_recipe(recipe, compiled)
 
-    assert outcome.brew_state == BrewState.ARMED
+    assert outcome.load_state == BrewState.ARMED
     assert outcome.start_command_sent is False
     assert outcome.acknowledged_opcodes == [8100, 8102, 8104, 8001]
     assert outcome.readback_grind == 55
@@ -197,3 +197,253 @@ def test_device_mutex_blocks_concurrent_holder(tmp_path: Path) -> None:
     with device_mutex(lock), pytest.raises(XBarError) as exc, device_mutex(lock):
         pass
     assert exc.value.code == ErrorCode.E_DEVICE_LOCKED
+
+
+@pytest.mark.parametrize(
+    "scenario,expected_code",
+    [
+        ("no-machine-info", ErrorCode.E_MACHINE_INFO_TIMEOUT),
+        ("no-refresh-info", ErrorCode.E_MACHINE_INFO_TIMEOUT),
+        ("truncated-machine-info", ErrorCode.E_MACHINE_INFO_INVALID),
+        ("busy-brewing", ErrorCode.E_DEVICE_BUSY),
+        ("fault-active", ErrorCode.E_DEVICE_FAULT),
+        ("low-water-mid-load", ErrorCode.E_DEVICE_LOW_WATER),
+    ],
+)
+async def test_hostile_p0_scenarios_block_unsafe_loads(
+    scenario: str, expected_code: ErrorCode
+) -> None:
+    recipe = _sample_recipe(grind_size=55)
+    compiled, plan = compile_recipe(recipe)
+    sim = SimTransport(scenario=scenario, initial_grind=40)
+    async with DeviceSession(sim, command_timeout_s=0.25) as session:
+        with pytest.raises(XBarError) as exc_info:
+            await session.load_recipe(recipe, compiled, plan=plan)
+        assert exc_info.value.code == expected_code
+
+
+async def test_plumbed_config_cannot_override_device_tank_limit() -> None:
+    # 25g * 1:21 = 525 mL passes offline validation with water_source="plumbed",
+    # but MUST be rejected at load time when machine reports tank water source!
+    recipe = Recipe(
+        id="plumbed-over-500",
+        name="Plumbed Over 500",
+        dripper="other",
+        dose_g=25,
+        ratio=21.0,
+        grinder=GrinderConfig(enabled=True, size=64, rpm=90),
+        pours=[
+            PourStep(volume_ml=125, temperature=93, flow_ml_s=3.0, pattern="center", pause_s=30),
+            PourStep(volume_ml=200, temperature=92, flow_ml_s=3.2, pattern="spiral", pause_s=15),
+            PourStep(volume_ml=200, temperature=91, flow_ml_s=3.0, pattern="center", pause_s=0),
+        ],
+    )
+    compiled, plan = compile_recipe(recipe, water_source="plumbed")
+    sim = SimTransport(initial_grind=40)
+    sim.state.water_source = "tank"
+    async with DeviceSession(sim, command_timeout_s=1.0) as session:
+        with pytest.raises(XBarError) as exc_info:
+            await session.load_recipe(recipe, compiled, plan=plan, config_water_source="plumbed")
+        assert exc_info.value.code == ErrorCode.E_WATER_TANK_LIMIT
+
+
+async def test_stale_grind_sends_8017_unload_and_reports_details() -> None:
+    sim = SimTransport(scenario="stale-grind", initial_grind=40)
+    recipe = _sample_recipe(grind_size=62)
+    compiled, plan = compile_recipe(recipe)
+
+    async with DeviceSession(sim, command_timeout_s=1.0) as session:
+        with pytest.raises(XBarError) as exc_info:
+            await session.load_recipe(recipe, compiled, plan=plan, verify_grind_readback=True)
+        assert exc_info.value.code == ErrorCode.E_GRIND_NOT_COMMITTED
+        assert exc_info.value.details.get("unload_acked") is True
+    assert spec.CMD_QUIT_RECIPE in sim.state.received_opcodes
+
+
+async def test_complete_on_watch_updates_brew_record_and_status(tmp_path: Path) -> None:
+    from xbloom_barista.storage.journal import JournalStore
+
+    cfg = AppConfig(home_dir=tmp_path / "xbar_home")
+    recipe = _sample_recipe(grind_size=55)
+    _, simulated, res = await brew_service.load_recipe_to_device(
+        cfg,
+        recipe.model_dump(mode="json"),
+        cli_transport="sim",
+        scenario="complete-on-watch",
+        watch_s=0.3,
+    )
+    assert simulated is True
+    assert res["load_state"] == "ARMED"
+    assert res["observed_brew_state"] == "COMPLETED"
+    assert res["state"] == "COMPLETED"
+    assert res["brew_started"] is True
+    assert res["start_command_sent"] is False
+    assert res["watch_end_reason"] == "completed_duration"
+    assert res["telemetry_event_count"] >= 2
+
+    stored = JournalStore(cfg).get_brew(res["brew_id"])
+    assert stored.execution.status == "completed"
+
+
+async def test_disconnect_on_watch_reports_link_lost() -> None:
+    sim = SimTransport(scenario="disconnect-on-watch", initial_grind=40)
+    recipe = _sample_recipe(grind_size=55)
+    compiled, plan = compile_recipe(recipe)
+
+    async with DeviceSession(sim, command_timeout_s=1.0) as session:
+        outcome = await session.load_recipe(recipe, compiled, plan=plan)
+        assert outcome.load_state == BrewState.ARMED
+        summary = await session.watch_events(duration_s=0.3)
+        assert summary.end_reason == "link_lost"
+
+
+async def test_partial_preset_sync_raises_e_preset_partial_sync(tmp_path: Path) -> None:
+    cfg = AppConfig(home_dir=tmp_path / "xbar_home")
+    manifest = Path(__file__).resolve().parents[1] / "examples/presets/three-slots.yaml"
+    plan_hash = brew_service.plan_preset_sync(cfg, manifest)["plan"]["plan_hash"]
+
+    with pytest.raises(XBarError) as exc_info:
+        await brew_service.sync_presets_to_device(
+            cfg,
+            manifest,
+            confirm_plan_hash=plan_hash,
+            cli_transport="sim",
+            scenario="partial-preset-fail",
+        )
+    assert exc_info.value.code == ErrorCode.E_PRESET_PARTIAL_SYNC
+    assert exc_info.value.details.get("acknowledged_slots") == ["A"]
+    assert exc_info.value.details.get("failed_slot") == "B"
+
+
+async def test_post_load_journal_failure_preserves_armed_outcome(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from xbloom_barista.storage.journal import JournalStore
+
+    cfg = AppConfig(home_dir=tmp_path / "xbar_home")
+    recipe = _sample_recipe(grind_size=55)
+
+    def _boom(self: JournalStore, record: object) -> Path:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(JournalStore, "save_brew", _boom)
+
+    _, simulated, res = await brew_service.load_recipe_to_device(
+        cfg,
+        recipe.model_dump(mode="json"),
+        cli_transport="sim",
+    )
+    assert simulated is True
+    assert res["state"] == "ARMED"
+    assert res["journal_saved"] is False
+    assert any(
+        "journal" in (w.get("message", "") if isinstance(w, dict) else str(w)).lower()
+        for w in res["warnings"]
+    )
+
+
+async def test_bleak_transport_disambiguation_disconnect_and_mtu_unit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sys
+    import types
+    from typing import ClassVar
+
+    from xbloom_barista.transport.bleak_transport import BleakTransport
+
+    class _FakeDev:
+        def __init__(self, address: str, name: str) -> None:
+            self.address = address
+            self.name = name
+
+    class _FakeAdv:
+        def __init__(self, rssi: int = -50, uuids: list[str] | None = None) -> None:
+            self.rssi = rssi
+            self.service_uuids = uuids or [spec.BLE_SERVICE_UUID]
+
+    class _FakeScanner:
+        devices: ClassVar[dict[str, tuple[_FakeDev, _FakeAdv]]] = {}
+
+        @classmethod
+        async def discover(cls, timeout: float = 5.0, return_adv: bool = False):
+            return cls.devices
+
+    class _FakeServices:
+        def __init__(self, max_wwr: int = 20) -> None:
+            self._ffe1 = types.SimpleNamespace(
+                uuid=spec.BLE_FFE1_WRITE_UUID, max_write_without_response_size=max_wwr
+            )
+            self._ffe2 = types.SimpleNamespace(uuid=spec.BLE_FFE2_NOTIFY_UUID)
+            self._svc = types.SimpleNamespace(uuid=spec.BLE_SERVICE_UUID)
+
+        def get_service(self, uuid: str):
+            return self._svc if uuid.lower() == spec.BLE_SERVICE_UUID else None
+
+        def get_characteristic(self, uuid: str):
+            if uuid.lower() == spec.BLE_FFE1_WRITE_UUID:
+                return self._ffe1
+            if uuid.lower() == spec.BLE_FFE2_NOTIFY_UUID:
+                return self._ffe2
+            return None
+
+    class _FakeClient:
+        last_disconnect_cb = None
+
+        def __init__(self, device, timeout: float = 10.0, disconnected_callback=None) -> None:
+            self.is_connected = False
+            self.services = _FakeServices(max_wwr=20)
+            _FakeClient.last_disconnect_cb = disconnected_callback
+
+        async def connect(self) -> None:
+            self.is_connected = True
+
+        async def disconnect(self) -> None:
+            self.is_connected = False
+
+        async def start_notify(self, uuid: str, cb) -> None:
+            pass
+
+        async def stop_notify(self, uuid: str) -> None:
+            pass
+
+        async def write_gatt_char(self, uuid: str, data: bytes, response: bool = False) -> None:
+            pass
+
+    fake_bleak = types.ModuleType("bleak")
+    fake_bleak.BleakClient = _FakeClient  # type: ignore[attr-defined]
+    fake_bleak.BleakScanner = _FakeScanner  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "bleak", fake_bleak)
+    monkeypatch.setitem(sys.modules, "bleak_retry_connector", None)  # type: ignore[arg-type]
+
+    # 1. Multiple matching devices without address -> clear disambiguation error
+    _FakeScanner.devices = {
+        "ADDR-1": (_FakeDev("ADDR-1", "xBloom Studio A"), _FakeAdv(-55)),
+        "ADDR-2": (_FakeDev("ADDR-2", "xBloom Studio B"), _FakeAdv(-60)),
+    }
+    tr = BleakTransport(post_subscribe_delay_s=0.0)
+    with pytest.raises(XBarError) as exc_multi:
+        await tr.connect()
+    assert exc_multi.value.code == ErrorCode.E_DEVICE_NOT_FOUND
+    assert len(exc_multi.value.details.get("candidates", [])) == 2
+
+    # 2. Single device connects, propagates disconnect callback, and checks oversized write against MTU
+    _FakeScanner.devices = {
+        "ADDR-1": (_FakeDev("ADDR-1", "xBloom Studio"), _FakeAdv(-55)),
+    }
+    disconnected_seen = False
+
+    def _on_disc() -> None:
+        nonlocal disconnected_seen
+        disconnected_seen = True
+
+    tr.set_disconnect_callback(_on_disc)
+    dev = await tr.connect()
+    assert dev.address == "ADDR-1"
+    with pytest.raises(XBarError) as exc_mtu:
+        await tr.write(b"x" * 60, response=False)
+    assert exc_mtu.value.code == ErrorCode.E_WIRE_ROUNDTRIP
+
+    assert _FakeClient.last_disconnect_cb is not None
+    _FakeClient.last_disconnect_cb(tr._client)
+    assert disconnected_seen is True
+    await tr.disconnect()

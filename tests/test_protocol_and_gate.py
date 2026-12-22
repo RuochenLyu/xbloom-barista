@@ -194,3 +194,158 @@ def test_hypothesis_normalized_recipes_always_satisfy_float32_commit_gate(
     assert plan.contains_start_opcode is False
     for p in compiled.wire_pours:
         assert all(1 <= c <= 127 for c in p["chunks_ml"])
+
+
+@pytest.mark.parametrize(
+    "dose_g,ratio_byte,expected_ml",
+    [
+        (15, 84, 125),  # 15g @ 1:8.4 -> float32 truncation yields 125 (not 126)
+        (15, 168, 251),  # 15g @ 1:16.8 -> float32 truncation yields 251 (not 252)
+        (25, 168, 419),  # 25g @ 1:16.8 -> float32 truncation yields 419 (not 420)
+        (25, 198, 494),  # 25g @ 1:19.8 -> float32 truncation yields 494 (not 495)
+    ],
+)
+def test_fixed_float32_commit_gate_edge_vectors(
+    dose_g: int, ratio_byte: int, expected_ml: int
+) -> None:
+    assert inspector.firmware_gate_target_ml(ratio_byte, dose_g) == expected_ml
+
+
+def test_firewall_blocks_brew_resume_40524_and_inbound_frames() -> None:
+    resume_frame = upstream_ble._build_frame(spec.CMD_BREW_RESUME)
+    with pytest.raises(XBarError) as exc_info:
+        inspector.assert_safe_frames(
+            [resume_frame],
+            allowed_opcodes=spec.ALLOWED_LOAD_OPCODES,
+            operation="load",
+        )
+    assert exc_info.value.code == ErrorCode.E_SAFETY_FORBIDDEN_OPCODE
+
+    # Inbound direction byte (0x02) must be rejected as an outbound command
+    inbound_header = (
+        b"\x58\x02\x01" + (8100).to_bytes(2, "little") + (12).to_bytes(4, "little") + b"\x01"
+    )
+    inbound_frame = inbound_header + inspector.crc16_kermit(inbound_header).to_bytes(2, "little")
+    with pytest.raises(XBarError) as exc_in:
+        inspector.assert_safe_frames(
+            [inbound_frame],
+            allowed_opcodes=spec.ALLOWED_LOAD_OPCODES,
+            operation="load",
+        )
+    assert exc_in.value.code == ErrorCode.E_WIRE_ROUNDTRIP
+
+
+def test_l4_verifier_catches_tampered_blob_and_slot_fields() -> None:
+    import copy
+
+    from xbloom_barista.validation.validator import (
+        verify_decoded_blob_matches_recipe,
+        verify_slot_frame_matches_recipe,
+    )
+
+    recipe = Recipe(
+        id="tamper-check",
+        name="Tamper Check",
+        dripper="omni",
+        dose_g=15,
+        ratio=16.0,
+        grinder=GrinderConfig(enabled=True, size=54, rpm=100),
+        pours=[
+            PourStep(volume_ml=80, temperature=93, flow_ml_s=3.0, pattern="center", pause_s=30),
+            PourStep(volume_ml=80, temperature=92, flow_ml_s=3.0, pattern="spiral", pause_s=15),
+            PourStep(volume_ml=80, temperature=91, flow_ml_s=3.0, pattern="center", pause_s=0),
+        ],
+    )
+    decoded = inspector.decode_recipe_blob(xbloom_adapter.encode_recipe_blob(recipe))
+    assert verify_decoded_blob_matches_recipe(recipe, decoded) == []
+
+    # Tampered agitate_before
+    bad_agitate = copy.deepcopy(decoded)
+    bad_agitate["pours"][0]["agitate_before"] = True
+    assert any(
+        "agitate_before" in (e.path or "")
+        for e in verify_decoded_blob_matches_recipe(recipe, bad_agitate)
+    )
+
+    # Tampered non-first-pour RPM
+    bad_rpm = copy.deepcopy(decoded)
+    bad_rpm["pours"][1]["rpm"] = 100
+    assert any(
+        "pours[1].rpm" in (e.path or "")
+        for e in verify_decoded_blob_matches_recipe(recipe, bad_rpm)
+    )
+
+    # Tampered ratio_byte
+    bad_ratio = copy.deepcopy(decoded)
+    bad_ratio["ratio_byte"] = 150
+    assert any(
+        "ratio" in (e.path or "") for e in verify_decoded_blob_matches_recipe(recipe, bad_ratio)
+    )
+
+    # Slot frame verification catches scale_on and slot_index mismatch
+    slot_frame = xbloom_adapter.build_slot_write_frame("A", recipe, scale_on=True)
+    decoded_slot = verify_slot_frame_matches_recipe(slot_frame, "A", recipe, scale_on=True)
+    assert decoded_slot["slot_index"] == 0
+    assert decoded_slot["scale_on"] is True
+    assert decoded_slot["grinder_on"] is True
+
+    with pytest.raises(XBarError) as exc_scale:
+        verify_slot_frame_matches_recipe(slot_frame, "A", recipe, scale_on=False)
+    assert exc_scale.value.code == ErrorCode.E_WIRE_ROUNDTRIP
+
+    with pytest.raises(XBarError) as exc_slot:
+        verify_slot_frame_matches_recipe(slot_frame, "B", recipe, scale_on=True)
+    assert exc_slot.value.code == ErrorCode.E_WIRE_ROUNDTRIP
+
+
+async def test_sanitize_trace_file_preserves_valid_crc_and_replays_cleanly(tmp_path) -> None:
+    import json
+
+    from xbloom_barista.device.session import DeviceSession
+    from xbloom_barista.transport.replay import ReplayTransport, TraceRecorder, sanitize_trace_file
+    from xbloom_barista.transport.simulator import SimTransport
+
+    raw_trace = tmp_path / "raw.jsonl"
+    clean_trace = tmp_path / "clean.jsonl"
+    recipe = Recipe(
+        id="trace-sanitize-test",
+        name="Trace Sanitize",
+        dripper="omni",
+        dose_g=15,
+        ratio=16.0,
+        grinder=GrinderConfig(enabled=True, size=54, rpm=90),
+        pours=[
+            PourStep(volume_ml=80, temperature=93, flow_ml_s=3.0, pattern="center", pause_s=30),
+            PourStep(volume_ml=80, temperature=92, flow_ml_s=3.0, pattern="spiral", pause_s=15),
+            PourStep(volume_ml=80, temperature=91, flow_ml_s=3.0, pattern="center", pause_s=0),
+        ],
+    )
+    compiled, plan = compile_recipe(recipe)
+    sim = SimTransport(initial_grind=40)
+    sim.state.serial = "SECRET-SN-987654"
+    sim.state.fw_version = "V12.0D.500-PRIVATE"
+
+    async with DeviceSession(
+        sim, command_timeout_s=1.0, trace_recorder=TraceRecorder(raw_trace)
+    ) as sess:
+        await sess.load_recipe(recipe, compiled, plan=plan)
+
+    stats = sanitize_trace_file(raw_trace, clean_trace)
+    assert stats["total_events"] >= 4
+    assert stats["redacted_frames"] >= 1
+    clean_text = clean_trace.read_text(encoding="utf-8")
+    assert "SECRET-SN-987654" not in clean_text
+    assert "V12.0D.500-PRIVATE" not in clean_text
+
+    # Every sanitized frame must retain a valid CRC16
+    for line in clean_text.splitlines():
+        rec = json.loads(line)
+        parsed = inspector.parse_frame(bytes.fromhex(rec["raw_hex"]))
+        assert parsed.crc_valid is True
+
+    # And the sanitized trace must still replay cleanly with strict_bytes=True
+    async with DeviceSession(
+        ReplayTransport(clean_trace, strict_bytes=True), command_timeout_s=1.0
+    ) as sess:
+        outcome = await sess.load_recipe(recipe, compiled, plan=plan)
+        assert outcome.readback_grind == 54

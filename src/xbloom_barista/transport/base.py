@@ -3,7 +3,7 @@
 High-level operations (load, slot sync, mode switch) MUST NEVER live on Transport.
 Keeping the seam strictly at the byte level ensures the exact same handshake,
 ACK gating, notification reassembly, and safety checks run in both offline tests
-and real macOS BLE sessions.
+and real BLE sessions.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
 NotifyCallback = Callable[[bytes], Awaitable[None] | None]
+DisconnectCallback = Callable[[], None]
 
 
 @dataclass(frozen=True)

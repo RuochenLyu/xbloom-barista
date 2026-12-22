@@ -129,3 +129,219 @@ async def test_end_to_end_bean_brew_tasting_refinement_and_reindex(tmp_path: Pat
     counts = rebuilt_store.reindex()
     assert counts == {"beans": 1, "recipes": 1, "brews": 1}
     assert rebuilt_store.get_brew(brew_id).tasting is not None
+
+
+def test_storage_path_traversal_immutability_and_relative_index_portability(
+    tmp_path: Path,
+) -> None:
+    import shutil
+    import sqlite3
+
+    import pytest
+
+    from xbloom_barista.domain.errors import ErrorCode, XBarError
+    from xbloom_barista.domain.models import GrinderConfig, PourStep, Recipe
+
+    cfg = AppConfig(home_dir=tmp_path / "home_a")
+    store = JournalStore(cfg)
+
+    # Path traversal blocked across bean/recipe/brew lookups
+    for bad_id in ("../secret", "../../etc/passwd", "a/b"):
+        with pytest.raises(XBarError) as exc_b:
+            store.get_bean(bad_id)
+        assert exc_b.value.code == ErrorCode.E_STORAGE
+        with pytest.raises(XBarError) as exc_r:
+            store.get_brew(bad_id)
+        assert exc_r.value.code == ErrorCode.E_STORAGE
+
+    # Recipe immutability: identical save is idempotent, mutated content under same ID is rejected
+    recipe = Recipe(
+        id="immutable-v1",
+        name="Immutable v1",
+        dripper="omni",
+        dose_g=15,
+        ratio=16.0,
+        grinder=GrinderConfig(enabled=True, size=55, rpm=90),
+        pours=[
+            PourStep(volume_ml=80, temperature=93, flow_ml_s=3.0, pattern="center", pause_s=30),
+            PourStep(volume_ml=80, temperature=92, flow_ml_s=3.0, pattern="spiral", pause_s=15),
+            PourStep(volume_ml=80, temperature=91, flow_ml_s=3.0, pattern="center", pause_s=0),
+        ],
+    )
+    store.save_recipe(recipe)
+    store.save_recipe(recipe)  # Idempotent OK
+
+    mutated = recipe.model_copy(update={"name": "Mutated Name"})
+    with pytest.raises(XBarError) as exc_imm:
+        store.save_recipe(mutated)
+    assert exc_imm.value.code == ErrorCode.E_STORAGE
+
+    # SQLite stores relative paths, so copying XBAR_HOME to a new location stays portable
+    bean = journal_service.add_bean(cfg, {"name": "Portable Bean", "origin": "Kenya"})
+    conn = sqlite3.connect(cfg.index_db)
+    stored_path = conn.execute("SELECT path FROM beans WHERE id = ?", (bean.id,)).fetchone()[0]
+    conn.close()
+    assert not Path(stored_path).is_absolute()
+
+    home_b = tmp_path / "home_b"
+    shutil.copytree(cfg.home_dir, home_b)
+    cfg_b = AppConfig(home_dir=home_b)
+    assert JournalStore(cfg_b).get_bean(bean.id).name == "Portable Bean"
+
+
+async def test_similar_high_rated_brews_and_refinement_edge_cases(tmp_path: Path) -> None:
+    cfg = AppConfig(home_dir=tmp_path / "xbar_home")
+    b1 = journal_service.add_bean(
+        cfg,
+        {"name": "Eth Washed A", "origin": "Ethiopia", "process": "Washed", "roast_level": "light"},
+    )
+    b2 = journal_service.add_bean(
+        cfg,
+        {"name": "Eth Washed B", "origin": "Ethiopia", "process": "Washed", "roast_level": "light"},
+    )
+
+    base_recipe = {
+        "schema_version": 1,
+        "id": "eth-base-v1",
+        "name": "Eth Base",
+        "bean_id": b1.id,
+        "device": "xbloom-studio",
+        "dripper": "omni",
+        "dose_g": 15,
+        "ratio": 16.0,
+        "bypass_ml": 0,
+        "grinder": {"enabled": True, "size": 55, "rpm": 120},
+        "pours": [
+            {
+                "volume_ml": 80,
+                "temperature": 93,
+                "flow_ml_s": 3.0,
+                "pattern": "center",
+                "pause_s": 30,
+            },
+            {
+                "volume_ml": 80,
+                "temperature": 92,
+                "flow_ml_s": 3.0,
+                "pattern": "spiral",
+                "pause_s": 15,
+            },
+            {
+                "volume_ml": 80,
+                "temperature": 91,
+                "flow_ml_s": 3.0,
+                "pattern": "center",
+                "pause_s": 0,
+            },
+        ],
+    }
+    _, _, load1 = await brew_service.load_recipe_to_device(cfg, base_recipe, cli_transport="sim")
+    brew_id = load1["brew_id"]
+
+    # Untasted brew must NOT appear in similar_high_rated_brews
+    ctx_untasted = journal_service.build_agent_context(cfg, bean_id=b2.id, include_simulated=True)
+    assert ctx_untasted["similar_high_rated_brews"] == []
+
+    # High-score (5/5) brew DOES appear with recipe_summary AND refine locks baseline!
+    journal_service.record_tasting_feedback(
+        cfg,
+        brew_id,
+        {"overall": 5, "balance": {"acidity": 1}, "defects": [], "raw_feedback": "惊艳"},
+    )
+    ctx_rated = journal_service.build_agent_context(cfg, bean_id=b2.id, include_simulated=True)
+    assert len(ctx_rated["similar_high_rated_brews"]) == 1
+    assert ctx_rated["similar_high_rated_brews"][0]["recipe_summary"]["grind_size"] == 55
+
+    ref_five = journal_service.suggest_refinement(cfg, brew_id)
+    assert ref_five.primary_change.parameter == "none"
+
+    # Channeling defect triggers uneven-extraction coarsening
+    journal_service.record_tasting_feedback(
+        cfg, brew_id, {"overall": 2, "defects": ["channeling"], "raw_feedback": "明显通道"}
+    )
+    ref_chan = journal_service.suggest_refinement(cfg, brew_id)
+    assert ref_chan.primary_change.parameter == "grinder.size"
+    assert ref_chan.primary_change.proposed == 57
+    assert ref_chan.caution is not None
+
+    # Muddy at rpm=120 and last pour already 'center' must NEVER suggest center -> center!
+    journal_service.record_tasting_feedback(
+        cfg, brew_id, {"overall": 3, "defects": ["muddy"], "raw_feedback": "浑浊"}
+    )
+    ref_muddy = journal_service.suggest_refinement(cfg, brew_id)
+    assert ref_muddy.primary_change.current != ref_muddy.primary_change.proposed
+
+    # No-grind at 95 °C + sour must lengthen ratio (NOT 95 -> 95) and exclude 'ratio' from keep_unchanged
+    no_grind_95 = {
+        **base_recipe,
+        "id": "nogrind-95-v1",
+        "grinder": {"enabled": False, "size": None, "rpm": None},
+        "pours": [
+            {
+                "volume_ml": 80,
+                "temperature": 95,
+                "flow_ml_s": 3.0,
+                "pattern": "center",
+                "pause_s": 30,
+            },
+            {
+                "volume_ml": 80,
+                "temperature": 95,
+                "flow_ml_s": 3.0,
+                "pattern": "spiral",
+                "pause_s": 15,
+            },
+            {
+                "volume_ml": 80,
+                "temperature": 95,
+                "flow_ml_s": 3.0,
+                "pattern": "center",
+                "pause_s": 0,
+            },
+        ],
+    }
+    _, _, load2 = await brew_service.load_recipe_to_device(cfg, no_grind_95, cli_transport="sim")
+    journal_service.record_tasting_feedback(
+        cfg, load2["brew_id"], {"overall": 2, "defects": ["sour"], "raw_feedback": "尖酸"}
+    )
+    ref_ng95 = journal_service.suggest_refinement(cfg, load2["brew_id"])
+    assert ref_ng95.primary_change.parameter == "ratio"
+    assert ref_ng95.primary_change.proposed == 17.0
+    assert "ratio" not in ref_ng95.keep_unchanged
+
+    # No-grind at RT + sour must propose RT -> 90 (not "+2 °C")
+    no_grind_rt = {
+        **no_grind_95,
+        "id": "nogrind-rt-v1",
+        "pours": [
+            {
+                "volume_ml": 80,
+                "temperature": "RT",
+                "flow_ml_s": 3.0,
+                "pattern": "center",
+                "pause_s": 30,
+            },
+            {
+                "volume_ml": 80,
+                "temperature": "RT",
+                "flow_ml_s": 3.0,
+                "pattern": "spiral",
+                "pause_s": 15,
+            },
+            {
+                "volume_ml": 80,
+                "temperature": "RT",
+                "flow_ml_s": 3.0,
+                "pattern": "center",
+                "pause_s": 0,
+            },
+        ],
+    }
+    _, _, load3 = await brew_service.load_recipe_to_device(cfg, no_grind_rt, cli_transport="sim")
+    journal_service.record_tasting_feedback(
+        cfg, load3["brew_id"], {"overall": 2, "defects": ["sour"], "raw_feedback": "酸"}
+    )
+    ref_rt = journal_service.suggest_refinement(cfg, load3["brew_id"])
+    assert ref_rt.primary_change.parameter == "pours[0].temperature"
+    assert ref_rt.primary_change.current == "RT"
+    assert ref_rt.primary_change.proposed == 90

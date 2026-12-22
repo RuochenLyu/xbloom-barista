@@ -75,18 +75,38 @@ MESSAGES: dict[str, dict[Language, str]] = {
         "zh": "配方已上膛（未发送启动指令），请在 xBloom Studio 机身上物理确认开始冲煮。",
         "en": "Recipe armed (no start command sent). Confirm physically on xBloom Studio to start brewing.",
     },
+    "brew.load.next_step_sim": {
+        "zh": "模拟器上膛演练完成（未连接真实设备）；真机推送请传入 --transport ble。",
+        "en": "Simulator dry-run armed (no physical machine touched); pass --transport ble for real hardware.",
+    },
+    "brew.load.next_step_completed": {
+        "zh": "已监听到本杯冲煮完成（40512）；品尝后可用 `xbar journal feedback` 记录风味并微调下一杯。",
+        "en": "Observed brew completion (40512). Record tasting notes via `xbar journal feedback` to refine the next cup.",
+    },
+    "brew.load.next_step_aborted": {
+        "zh": "监听到本杯冲煮已中止，请检查机身屏幕状态。",
+        "en": "Observed brew aborted; check the xBloom Studio physical display.",
+    },
+    "brew.load.next_step_brewing": {
+        "zh": "监测到机器正在冲煮或暂停中，请留意机身进度。",
+        "en": "Machine is currently brewing or paused; monitor progress on xBloom Studio.",
+    },
+    "brew.load.next_step_unknown": {
+        "zh": "当前蓝牙状态不明，请先核对 xBloom Studio 机身屏幕确认后再操作。",
+        "en": "Machine state is currently unknown; verify the xBloom Studio display before acting.",
+    },
     "brew.load.summary": {
         "zh": (
-            "{tag} 已上膛 `{recipe_id}` | "
+            "{tag} 状态={state} `{recipe_id}` | "
             "{dose_g}g / {water_ml}mL | "
             "研磨={grind_size} (回读={readback_grind}) | "
-            "start_sent=False -> 请在 xBloom Studio 机身上物理确认冲煮。"
+            "start_sent=False -> {next_step}"
         ),
         "en": (
-            "{tag} ARMED `{recipe_id}` | "
+            "{tag} state={state} `{recipe_id}` | "
             "{dose_g}g / {water_ml}mL | "
             "grind={grind_size} (readback={readback_grind}) | "
-            "start_sent=False -> Confirm physically on xBloom Studio."
+            "start_sent=False -> {next_step}"
         ),
     },
     "brew.load.tag_sim": {
@@ -278,6 +298,22 @@ MESSAGES: dict[str, dict[Language, str]] = {
     "refine.strong.ratio_reason": {
         "zh": "打开香气层次并降低浓度 (TDS)（请执行 `xbar recipe scale` 重新对齐提交门）。",
         "en": "Open up clarity and lower TDS (run `xbar recipe scale` to re-align commit gate).",
+    },
+    "refine.channeling.diagnosis": {
+        "zh": "检测到通道效应/萃取不均（channeling），需优先稳定粉床与降低后段搅动。",
+        "en": "Channeling / uneven extraction reported; stabilize the coffee bed and calm late agitation.",
+    },
+    "refine.temp_already_max_reason": {
+        "zh": "首段水温已处于硬件允许上限（95 °C / BP），改为拉长粉水比以提高萃取率。",
+        "en": "Initial water temperature is already at hardware maximum (95 °C / BP); lengthen ratio to raise extraction.",
+    },
+    "refine.temp_rt_reason": {
+        "zh": "首段当前为室温水（RT），免研磨模式下建议先改用热闷蒸（90 °C）提升萃取率。",
+        "en": "Initial pour is room temperature (RT); switch to a 90 °C hot bloom to lift extraction in no-grind mode.",
+    },
+    "refine.balanced_high_score.diagnosis": {
+        "zh": "综合评分高且无萃取缺陷，建议锁定当前配方作为该豆基准方案。",
+        "en": "High overall rating with no defects; lock this recipe as your baseline for this bean.",
     },
     "refine.balanced.diagnosis": {
         "zh": "这杯风味已相当平衡，建议将该配方锁定为这支豆子的基准方案。",

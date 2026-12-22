@@ -17,7 +17,7 @@
 
 ## 安全边界设计
 
-- **加载与启动严格分离**：`xbar brew load` 仅构造 `[8100, 8102, 8104, 8001/8004]`，所有出站字节帧在写入蓝牙前必须通过字节级禁令防火墙，拦截一切启动/执行操作码（`8002`、`4506`、`3500`、`4512`）。CLI 与 `xbar-mcp` 均不暴露 `brew start`。
+- **加载与启动严格分离**：`xbar brew load` 仅构造 `[8100, 8102, 8104, 8001/8004]`，所有出站字节帧在写入蓝牙前必须通过字节级禁令防火墙，拦截一切启动/恢复/执行操作码（`8002`、`4506`、`3500`、`4512`、`40524`）。CLI 与 `xbar-mcp` 均不暴露 `brew start`。
 - **离线模拟器默认优先**：除非显式指定 `--transport ble` 或在配置中设为 `ble`，默认运行在敌意有状态固件模拟器（`sim`）上；所有 `--json` 返回均明确附带 `transport` 与 `simulated` 字段，防止 Agent 误判。
 - **校验绝不静默篡改**：`xbar recipe validate` 只诊断报错；`xbar recipe normalize` 显式生成对齐 `float32` 提交门的候选配方并输出变更 diff。
 - **A/B/C 三槽全量清单同步**：单槽写入易令 xBloom Studio 卡在 `RETRY` 状态；`xbar preset plan` / `xbar preset sync` 强制管理全部三槽并校验确认哈希。
@@ -43,7 +43,7 @@ xbar kb recipes --ratio 17 --pours 5
 xbar kb recipes --group iced
 xbar kb search "1:17 五段"
 
-# 联网免登录检索并导入 xBloom 官方/社区 2,000+ 配方（自动转 YAML 并对齐提交门）
+# 联网免登录检索并导入 xBloom 官方/社区 2,000+ 配方（需先安装 `pip install -e ".[community]"`）
 xbar community search "1:17" --source official --json
 xbar community import 1065 -o candidate.yaml --json
 

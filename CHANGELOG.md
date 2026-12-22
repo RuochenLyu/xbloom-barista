@@ -16,6 +16,24 @@
 - **Wheel 打包与架构隔离测试**：支持非可编辑安装内置 `knowledge/` 数据，新增静态 AST 测试强制守护协议层导入隔离不变量。
 
 ### 修复
+- **安全状态机与 BLE 会话全面加固**：
+  - 防火墙新增拦截 `40524`（`CMD_BREW_RESUME`）及非出站帧方向校验；
+  - 严格 `MachineInfo` 序号等待与 `slots=True` 状态机，修复 `firmware_version` 命名错位与 `no-machine-info`/`truncated-machine-info`/`busy-brewing`/`fault-active`/`low-water-mid-load` 边界拦截；
+  - `plumbed` 水源超 500 mL 须配置与机器双确认；研磨回读失败自动下发 `8017` 卸除配方；`load_recipe` 直接消费已验证 `CommandPlan` 字节避免二次编码漂移；
+  - `brew load --watch` 精确区分上膛状态与冲煮终态并分离日志持久化/断连告警；三槽预设部分失败显式抛出 `E_PRESET_PARTIAL_SYNC`；
+  - `BleakTransport` 支持多设备消歧、GATT 特征校验、动态 MTU 核验、断连回调与 `bleak-retry-connector`。
+- **L4 线帧审查、配置与存储安全**：
+  - L4 独立校验补齐 `ratio_byte`、`agitate_before/after`、次段 `RPM=0`、`8104` 称重范围及 `11510` 槽位标志位（`0x10` scale / `0x02`/`0x04` grinder）；
+  - 修复 `allocate_pour_volumes()` 有界分配与 `scale_recipe()` 240 mL 越界及版本不可变性；
+  - 损坏/非法 `config.toml` 严格返回 `E_CONFIG`（退出码 `8`），不再静默回退 `sim`；
+  - `JournalStore` 实施路径穿越防护、原子写文件、相对路径可迁移 SQLite 索引、自动修复与原子 `reindex()`。
+- **知识库检索、双阶段推荐、社区转换与品鉴微调**：
+  - `kb show` / `kb export` 支持所有 41 套配方 YAML `id`；新增中文咖啡分词与两阶段豆性优先推荐引擎（深烘/冰萃/xPod/低因硬隔离与防子串误匹配）；
+  - 社区配方导入拒绝缺失水量/水温、超过 9 段或非 Studio 机型，透明记录全部转换说明；
+  - `suggest_refinement` 支持 `channeling` 诊断、高分锁定基准、无零变化建议及免研磨 `RT`/`95°C`/`BP` 边界处理。
+- **CLI、MCP、脱敏与 CI 增强**：
+  - 新增 `xbar kb export`、`xbar trace sanitize`（重算有效 CRC16）、`xbar doctor --redact`、`py.typed`、`CODE_OF_CONDUCT.md` 及 MCP `kb_show`/`bean_add` 统一结构化错误封装；
+  - CI 增加 macOS Runner、MCP 契约测试与独立非可编辑 Wheel 安装冒烟验证。
 - 修复 `BleakTransport` 异步通知任务引用防 GC 隐患，并将 `.hypothesis/` 加入 `.gitignore`。
 - 简化文档结构，统一离线模拟（`sim`）与蓝牙真机（`ble`）连接与验收说明（`docs/hardware-verification.md`）。
 

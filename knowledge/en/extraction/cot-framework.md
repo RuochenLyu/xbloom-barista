@@ -22,7 +22,7 @@ Before choosing numeric parameters, reason step by step through these 6 extracti
 
 ## 3. Ratio & Pour-Count Selection Matrix (Grounded in Real xBloom Studio Data)
 
-> Across xBloom Studio's public official recipe hub, **5-pour (~38%) and 4-pour (~36%)** dominate; **1:16, 1:17 (~23%), and 1:15** are the top three hot ratios; and **120 RPM** is the most common speed for aromatic light roasts.
+> Empirical reference (sampled from public official recipes on `collective-api.xbloom.com`, guideline only): **5-pour (~38%) and 4-pour (~36%)** are the most common structures; **1:16, 1:17 (~23%), and 1:15** are the top three hot ratios; and **120 RPM** is frequently used for aromatic light roasts.
 
 | Ratio | Water (15 g dose) | Cup Style | Best Use Cases |
 |---|---|---|---|

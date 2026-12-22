@@ -247,3 +247,62 @@ def test_validate_does_not_mutate_and_normalize_fixes_commit_gate() -> None:
     assert normalized.total_pour_water_ml == 225
     assert len(adjustments) >= 1
     assert recipe.total_pour_water_ml == 224  # Original still untouched
+
+
+def test_null_ratio_precision_and_unsafe_ids_rejected_cleanly() -> None:
+    # ratio: null must return structured L1 validation error, never crash with TypeError
+    raw_null = _base_recipe()
+    raw_null["ratio"] = None
+    recipe, report = validate_recipe_dict(raw_null)
+    assert recipe is None
+    assert report.ok is False
+    assert any(e.code == ErrorCode.E_SCHEMA.value for e in report.errors)
+
+    # ratio with >1 decimal place (16.04) must be rejected
+    raw_prec = _base_recipe()
+    raw_prec["ratio"] = 16.04
+    _, rep_prec = validate_recipe_dict(raw_prec)
+    assert rep_prec.ok is False
+
+    # Path traversal ID must be rejected
+    raw_trav = _base_recipe()
+    raw_trav["id"] = "../../etc/passwd"
+    _, rep_trav = validate_recipe_dict(raw_trav)
+    assert rep_trav.ok is False
+
+
+def test_bounded_allocator_and_scale_recipe_do_not_overflow_240ml() -> None:
+    from pathlib import Path
+
+    from xbloom_barista.domain.models import Recipe
+    from xbloom_barista.services import recipe_service
+
+    # Extreme uneven pours [10, 240] normalized to 400 mL (20g * 1:20) -> must stay within [1..240]
+    raw = _base_recipe()
+    raw["dripper"] = "other"
+    raw["dose_g"] = 20
+    raw["ratio"] = 20.0
+    raw["pours"] = [
+        {"volume_ml": 10, "temperature": 93, "flow_ml_s": 3.0, "pattern": "center", "pause_s": 30},
+        {"volume_ml": 240, "temperature": 92, "flow_ml_s": 3.0, "pattern": "spiral", "pause_s": 0},
+    ]
+    base_recipe = Recipe.model_validate(raw)
+    normalized, adjustments = normalize_recipe(base_recipe)
+    assert normalized.total_pour_water_ml == 400
+    assert all(1 <= p.volume_ml <= 240 for p in normalized.pours)
+    assert len(adjustments) >= 1
+
+    # Scaling 2-pour 1:14 recipe up to 18g / 1:18 (324 mL) must not crash on 240 mL per-pour cap
+    fast_path = (
+        Path(__file__).resolve().parents[1]
+        / "knowledge/recipes/methods/fast-two-pour-sweet-1-14.yaml"
+    )
+    fast_recipe = Recipe.model_validate(parse_recipe_text(fast_path.read_text(encoding="utf-8")))
+    scaled, scale_adj = recipe_service.scale_recipe(fast_recipe, dose_g=18, ratio=18.0)
+    assert scaled.dose_g == 18
+    assert scaled.ratio == 18.0
+    assert scaled.total_pour_water_ml == 324
+    assert all(1 <= p.volume_ml <= 240 for p in scaled.pours)
+    assert scaled.parent_id == fast_recipe.id
+    assert scaled.id != fast_recipe.id
+    assert len(scale_adj) >= 1

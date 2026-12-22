@@ -44,10 +44,12 @@ description: >-
 ```bash
 xbar context --bean <bean_id> --json
 ```
-按需查阅内置双语知识库、按条件筛选 41 套本地方案，或实时检索/导入 xBloom 公开配方库（2,000+ 官方与社区配方）：
+按需查阅内置双语知识库、按条件筛选 41 套本地方案，或实时检索/导入 xBloom 公开配方库（2,000+ 官方与社区配方，需安装 `[community]` 扩展）：
 ```bash
 xbar kb show extraction/cot-framework
 xbar kb recipes --ratio 17 --pours 5
+xbar kb show recipe-1-17-five-pour-balanced
+xbar kb export recipe-1-17-five-pour-balanced -o candidate.yaml
 xbar community search "<产区或烘焙商>" --source official --lang zh --json
 xbar community import <recipe_id> --json
 ```
@@ -76,12 +78,13 @@ xbar community import <recipe_id> --json
   ```bash
   xbar brew load candidate.yaml --transport ble --json
   ```
+  核对返回中 `data.state == "ARMED"`、`data.start_sent == false` 且 `simulated == false`（如返回 `warnings`，须向用户如实转达），然后提醒用户在 xBloom Studio 机身上物理确认启动。
 - 同步全部 A/B/C 三槽预设（严禁单槽写入）：
   ```bash
   xbar preset plan slots.yaml --json
   xbar preset sync slots.yaml --confirm <plan_hash> --transport ble --json
   ```
-- 核对返回中 `state: "ARMED"` 且 `simulated: false` 后，提醒用户在 xBloom Studio 机身上物理确认启动。
+  核对返回中 `data.synced_slots == ["A", "B", "C"]` 且 `simulated == false`；若出现 `E_PRESET_PARTIAL_SYNC` 说明仅部分槽位写入成功，必须提醒用户重新全量同步以防机器卡在 `RETRY`。
 
 ### 6. 品鉴反馈与下一杯单变量迭代
 用户分享喝后感受时阅读 [tasting-loop.md](./references/tasting-loop.md)。

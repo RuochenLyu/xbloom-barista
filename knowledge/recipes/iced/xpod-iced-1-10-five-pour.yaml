@@ -6,6 +6,7 @@ dripper: xpod
 dose_g: 15
 ratio: 10.0
 bypass_ml: 0
+ice_g: 100
 grinder:
   enabled: true
   size: 48
@@ -63,12 +64,12 @@ provenance:
   author: xbloom-barista
   method: xpod-iced-1-10-five-pour
   verified_on_hardware: false
-  target_profile: 紧凑饱满、冰爽锁香且零溢杯风险的 xPod 五段急冷冰咖啡（落 100g 冰后等效 1:16.7）
-  rationale: xPod 滤杯容量紧凑，将 150mL 热萃拆成 35+30+30+30+25 五小段并锁定 3.0 mL/s 稳流，配合 48 格偏细研磨保证萃取率同时杜绝高水位溢杯。
-notes: 仅适用于官方 15 g xPod 胶囊滤杯；冲煮前先在杯内加入 100 g 实心冰块。
+  target_profile: 紧凑饱满、冰爽锁香的 xPod 五段急冷冰咖啡（含 100g 冰名义投入总液比 1:16.7）
+  rationale: xPod 滤杯容量紧凑，将 150mL 热萃拆成 35+30+30+30+25 五小段并锁定 3.0 mL/s 稳流，以降低细研磨（48 格）在高水位下的溢杯风险；首次在真机运行细粉豆时仍建议目视留意液位。
+notes: 仅适用于官方 15 g xPod 胶囊滤杯；冲煮前先在杯内加入 100 g 实心冰块（名义总投入 250 mL，扣除粉床持水后实得杯量约 220 mL）。
 i18n:
   en:
     name: xPod 1:10 Iced Coffee 5-Pour (Over 100g Ice)
-    target_profile: Crisp, aromatic flash-chilled xPod iced coffee (~1:16.7 total after melting 100 g ice)
-    rationale: Compact 35+30+30+30+25 mL pulses at steady 3.0 mL/s flow keep slurry height safe in the xPod capsule while achieving solid extraction at grind 48.
-    notes: Designed for official 15 g xPod capsules; place 100 g solid ice in the cup before brewing.
+    target_profile: Crisp, aromatic flash-chilled xPod iced coffee (nominal 1:16.7 input with 100 g ice)
+    rationale: Compact 35+30+30+30+25 mL pulses at steady 3.0 mL/s flow mitigate high slurry buildup in the xPod capsule at grind 48; monitor drawdown on first run with fines-heavy beans.
+    notes: Designed for official 15 g xPod capsules; place 100 g solid ice in the cup before brewing (250 mL nominal input, ~220 mL net yield after retention).

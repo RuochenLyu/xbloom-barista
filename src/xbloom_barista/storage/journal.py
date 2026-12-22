@@ -7,10 +7,14 @@ merge conflicts, while retaining fast structured lookup via ``index.sqlite3``.
 
 from __future__ import annotations
 
+import contextlib
 import json
+import os
 import secrets
 import sqlite3
+import tempfile
 import time
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -19,7 +23,7 @@ import yaml
 
 from ..config import AppConfig
 from ..domain.errors import ErrorCode, ExitCode, XBarError
-from ..domain.models import Bean, BrewRecord, Recipe, TastingFeedback
+from ..domain.models import SAFE_ID_PATTERN, Bean, BrewRecord, Recipe, TastingFeedback
 
 _CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
@@ -35,6 +39,17 @@ def generate_ulid(prefix: str = "") -> str:
         value >>= 5
     ulid = "".join(reversed(chars))
     return f"{prefix}_{ulid}" if prefix else ulid
+
+
+def _validate_safe_id(value: str, label: str) -> str:
+    cleaned = value.strip()
+    if not cleaned or not SAFE_ID_PATTERN.fullmatch(cleaned):
+        raise XBarError(
+            ErrorCode.E_STORAGE,
+            f"Unsafe {label} identifier {value!r}; only [A-Za-z0-9._-] without path traversal is allowed.",
+            exit_code=ExitCode.VALIDATION_ERROR,
+        )
+    return cleaned
 
 
 class JournalStore:
@@ -53,10 +68,41 @@ class JournalStore:
         ):
             d.mkdir(parents=True, exist_ok=True)
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextlib.contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
         conn = sqlite3.connect(self.config.index_db)
         conn.row_factory = sqlite3.Row
-        return conn
+        try:
+            with conn:
+                yield conn
+        finally:
+            conn.close()
+
+    def _safe_path(self, base_dir: Path, filename: str) -> Path:
+        base_resolved = base_dir.resolve()
+        candidate = (base_resolved / filename).resolve()
+        if not candidate.is_relative_to(base_resolved):
+            raise XBarError(
+                ErrorCode.E_STORAGE,
+                f"Refusing path outside storage directory: {filename!r}",
+                exit_code=ExitCode.VALIDATION_ERROR,
+            )
+        return candidate
+
+    def _to_index_path(self, path: Path) -> str:
+        home_resolved = self.config.home_dir.resolve()
+        resolved = path.resolve()
+        if resolved.is_relative_to(home_resolved):
+            return resolved.relative_to(home_resolved).as_posix()
+        return str(resolved)
+
+    def _from_index_path(self, raw_path: str) -> Path | None:
+        home_resolved = self.config.home_dir.resolve()
+        p = Path(raw_path)
+        candidate = p.resolve() if p.is_absolute() else (home_resolved / p).resolve()
+        if not candidate.is_relative_to(home_resolved):
+            return None
+        return candidate if candidate.is_file() else None
 
     def _init_db(self) -> None:
         with self._connect() as conn:
@@ -100,15 +146,17 @@ class JournalStore:
     # Beans
     # ------------------------------------------------------------------
     def save_bean(self, bean: Bean) -> Path:
+        _validate_safe_id(bean.id, "bean.id")
         if bean.created_at is None:
             bean.created_at = datetime.now(UTC)
-        path = self.config.beans_dir / f"{bean.id}.yaml"
+        path = self._safe_path(self.config.beans_dir, f"{bean.id}.yaml")
         self._write_yaml(path, bean.model_dump(mode="json"))
         self._index_bean(bean, path)
         return path
 
     def get_bean(self, bean_id: str) -> Bean:
-        path = self.config.beans_dir / f"{bean_id}.yaml"
+        safe_id = _validate_safe_id(bean_id, "bean_id")
+        path = self._safe_path(self.config.beans_dir, f"{safe_id}.yaml")
         if not path.is_file():
             raise XBarError(
                 ErrorCode.E_NOT_FOUND,
@@ -125,34 +173,51 @@ class JournalStore:
 
     def _index_bean(self, bean: Bean, path: Path) -> None:
         with self._connect() as conn:
-            conn.execute(
-                """
-                INSERT OR REPLACE INTO beans (id, name, roaster, origin, process, roast_level, roast_date, path)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    bean.id,
-                    bean.name,
-                    bean.roaster,
-                    bean.origin,
-                    bean.process,
-                    bean.roast_level,
-                    bean.roast_date.isoformat() if bean.roast_date else None,
-                    str(path),
-                ),
-            )
+            self._insert_bean_row(conn, bean, path)
+
+    def _insert_bean_row(self, conn: sqlite3.Connection, bean: Bean, path: Path) -> None:
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO beans (id, name, roaster, origin, process, roast_level, roast_date, path)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                bean.id,
+                bean.name,
+                bean.roaster,
+                bean.origin,
+                bean.process,
+                bean.roast_level,
+                bean.roast_date.isoformat() if bean.roast_date else None,
+                self._to_index_path(path),
+            ),
+        )
 
     # ------------------------------------------------------------------
-    # Recipes (immutable versions)
+    # Recipes (immutable versions unless explicitly allowed)
     # ------------------------------------------------------------------
-    def save_recipe(self, recipe: Recipe) -> Path:
-        path = self.config.recipes_dir / f"{recipe.id}.yaml"
-        self._write_yaml(path, recipe.model_dump(mode="json"))
+    def save_recipe(self, recipe: Recipe, *, allow_overwrite: bool = False) -> Path:
+        _validate_safe_id(recipe.id, "recipe.id")
+        path = self._safe_path(self.config.recipes_dir, f"{recipe.id}.yaml")
+        payload = recipe.model_dump(mode="json")
+        if path.is_file() and not allow_overwrite:
+            existing = Recipe.model_validate(self._read_yaml(path)).model_dump(mode="json")
+            if existing == payload:
+                self._index_recipe(recipe, path)
+                return path
+            raise XBarError(
+                ErrorCode.E_STORAGE,
+                f"Recipe '{recipe.id}' already exists with different parameters; saved recipes are immutable.",
+                exit_code=ExitCode.STORAGE_OR_CONFIG_ERROR,
+                hint="Assign a new recipe id with `parent_id` pointing to the base recipe, or pass allow_overwrite=True explicitly.",
+            )
+        self._write_yaml(path, payload)
         self._index_recipe(recipe, path)
         return path
 
     def get_recipe(self, recipe_id: str) -> Recipe:
-        path = self.config.recipes_dir / f"{recipe_id}.yaml"
+        safe_id = _validate_safe_id(recipe_id, "recipe_id")
+        path = self._safe_path(self.config.recipes_dir, f"{safe_id}.yaml")
         if not path.is_file():
             raise XBarError(
                 ErrorCode.E_NOT_FOUND,
@@ -163,59 +228,69 @@ class JournalStore:
 
     def _index_recipe(self, recipe: Recipe, path: Path) -> None:
         with self._connect() as conn:
-            conn.execute(
-                """
-                INSERT OR REPLACE INTO recipes (id, name, bean_id, parent_id, dripper, dose_g, ratio, path)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    recipe.id,
-                    recipe.name,
-                    recipe.bean_id,
-                    recipe.parent_id,
-                    recipe.dripper,
-                    recipe.dose_g,
-                    recipe.ratio,
-                    str(path),
-                ),
-            )
+            self._insert_recipe_row(conn, recipe, path)
+
+    def _insert_recipe_row(self, conn: sqlite3.Connection, recipe: Recipe, path: Path) -> None:
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO recipes (id, name, bean_id, parent_id, dripper, dose_g, ratio, path)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                recipe.id,
+                recipe.name,
+                recipe.bean_id,
+                recipe.parent_id,
+                recipe.dripper,
+                recipe.dose_g,
+                recipe.ratio,
+                self._to_index_path(path),
+            ),
+        )
 
     # ------------------------------------------------------------------
     # Brews & Tastings (append-only YAML files)
     # ------------------------------------------------------------------
     def save_brew(self, record: BrewRecord) -> Path:
+        _validate_safe_id(record.id, "brew.id")
         ym_dir = (
             self.config.brews_dir
             / record.created_at.strftime("%Y")
             / record.created_at.strftime("%m")
         )
         ym_dir.mkdir(parents=True, exist_ok=True)
-        path = ym_dir / f"{record.id}.yaml"
+        path = self._safe_path(ym_dir, f"{record.id}.yaml")
         self._write_yaml(path, record.model_dump(mode="json"))
         self._index_brew(record, path)
         return path
 
     def get_brew(self, brew_id: str) -> BrewRecord:
+        safe_id = _validate_safe_id(brew_id, "brew_id")
         with self._connect() as conn:
-            row = conn.execute("SELECT path FROM brews WHERE id = ?", (brew_id,)).fetchone()
-        if row and Path(row["path"]).is_file():
-            return BrewRecord.model_validate(self._read_yaml(Path(row["path"])))
-        # Fallback scan if index is stale
-        for candidate in self.config.brews_dir.rglob(f"{brew_id}.yaml"):
-            return BrewRecord.model_validate(self._read_yaml(candidate))
+            row = conn.execute("SELECT path FROM brews WHERE id = ?", (safe_id,)).fetchone()
+        if row:
+            resolved = self._from_index_path(row["path"])
+            if resolved is not None:
+                return BrewRecord.model_validate(self._read_yaml(resolved))
+        # Fallback scan if index is stale or moved
+        for candidate in self.config.brews_dir.rglob(f"{safe_id}.yaml"):
+            if candidate.resolve().is_relative_to(self.config.brews_dir.resolve()):
+                record = BrewRecord.model_validate(self._read_yaml(candidate))
+                self._index_brew(record, candidate)
+                return record
         raise XBarError(
             ErrorCode.E_NOT_FOUND,
             f"Brew record '{brew_id}' not found.",
             exit_code=ExitCode.STORAGE_OR_CONFIG_ERROR,
         )
 
-    def list_brews(
+    def _query_brews_raw(
         self,
         *,
-        bean_id: str | None = None,
-        include_simulated: bool = False,
-        limit: int = 20,
-    ) -> list[BrewRecord]:
+        bean_id: str | None,
+        include_simulated: bool,
+        limit: int,
+    ) -> list[sqlite3.Row]:
         clauses: list[str] = []
         params: list[Any] = []
         if bean_id is not None:
@@ -227,12 +302,46 @@ class JournalStore:
         query = f"SELECT path FROM brews {where} ORDER BY created_at DESC LIMIT ?"
         params.append(limit)
         with self._connect() as conn:
-            rows = conn.execute(query, params).fetchall()
+            return list(conn.execute(query, params).fetchall())
+
+    def list_brews(
+        self,
+        *,
+        bean_id: str | None = None,
+        include_simulated: bool = False,
+        limit: int = 20,
+    ) -> list[BrewRecord]:
+        if bean_id is not None:
+            _validate_safe_id(bean_id, "bean_id")
+        rows = self._query_brews_raw(
+            bean_id=bean_id, include_simulated=include_simulated, limit=limit
+        )
+        # Auto-heal if SQLite index is empty or contains stale/moved paths while YAML files exist
+        stale = False
         out: list[BrewRecord] = []
         for row in rows:
-            p = Path(row["path"])
-            if p.is_file():
-                out.append(BrewRecord.model_validate(self._read_yaml(p)))
+            resolved = self._from_index_path(row["path"])
+            if resolved is None:
+                stale = True
+                break
+            out.append(BrewRecord.model_validate(self._read_yaml(resolved)))
+
+        if not stale and not out:
+            with self._connect() as conn:
+                total_indexed = conn.execute("SELECT COUNT(*) FROM brews").fetchone()[0]
+            if total_indexed == 0 and any(self.config.brews_dir.rglob("*.yaml")):
+                stale = True
+
+        if stale:
+            self.reindex()
+            rows = self._query_brews_raw(
+                bean_id=bean_id, include_simulated=include_simulated, limit=limit
+            )
+            out = []
+            for row in rows:
+                resolved = self._from_index_path(row["path"])
+                if resolved is not None:
+                    out.append(BrewRecord.model_validate(self._read_yaml(resolved)))
         return out
 
     def record_tasting(self, brew_id: str, tasting: TastingFeedback) -> BrewRecord:
@@ -245,50 +354,71 @@ class JournalStore:
 
     def _index_brew(self, record: BrewRecord, path: Path) -> None:
         with self._connect() as conn:
-            conn.execute(
-                """
-                INSERT OR REPLACE INTO brews
-                (id, created_at, bean_id, recipe_id, transport, simulated, status, overall, path)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    record.id,
-                    record.created_at.isoformat(),
-                    record.bean_id,
-                    record.recipe_id,
-                    record.execution.transport,
-                    1 if record.execution.simulated else 0,
-                    record.execution.status,
-                    record.tasting.overall if record.tasting else None,
-                    str(path),
-                ),
-            )
+            self._insert_brew_row(conn, record, path)
+
+    def _insert_brew_row(self, conn: sqlite3.Connection, record: BrewRecord, path: Path) -> None:
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO brews
+            (id, created_at, bean_id, recipe_id, transport, simulated, status, overall, path)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                record.id,
+                record.created_at.isoformat(),
+                record.bean_id,
+                record.recipe_id,
+                record.execution.transport,
+                1 if record.execution.simulated else 0,
+                record.execution.status,
+                record.tasting.overall if record.tasting else None,
+                self._to_index_path(path),
+            ),
+        )
 
     def append_telemetry(self, brew_id: str, events: list[dict[str, Any]]) -> Path:
-        path = self.config.telemetry_dir / f"{brew_id}.jsonl"
+        safe_id = _validate_safe_id(brew_id, "brew_id")
+        path = self._safe_path(self.config.telemetry_dir, f"{safe_id}.jsonl")
         with path.open("a", encoding="utf-8") as fh:
             for ev in events:
                 fh.write(json.dumps(ev, ensure_ascii=False) + "\n")
         return path
 
     def reindex(self) -> dict[str, int]:
-        """Rebuild SQLite index cleanly from canonical YAML files in XBAR_HOME."""
+        """Atomically rebuild the SQLite index from canonical YAML files in XBAR_HOME.
+
+        Reads and validates all YAML files before mutating SQLite so a single malformed
+        file never wipes the existing index.
+        """
+        beans_rows: list[tuple[Bean, Path]] = [
+            (Bean.model_validate(self._read_yaml(path)), path)
+            for path in sorted(self.config.beans_dir.glob("*.yaml"))
+        ]
+        recipe_rows: list[tuple[Recipe, Path]] = [
+            (Recipe.model_validate(self._read_yaml(path)), path)
+            for path in sorted(self.config.recipes_dir.glob("*.yaml"))
+        ]
+        brew_rows: list[tuple[BrewRecord, Path]] = [
+            (BrewRecord.model_validate(self._read_yaml(path)), path)
+            for path in sorted(self.config.brews_dir.rglob("*.yaml"))
+        ]
+
         with self._connect() as conn:
-            conn.executescript("DELETE FROM beans; DELETE FROM recipes; DELETE FROM brews;")
-        counts = {"beans": 0, "recipes": 0, "brews": 0}
-        for path in sorted(self.config.beans_dir.glob("*.yaml")):
-            bean = Bean.model_validate(self._read_yaml(path))
-            self._index_bean(bean, path)
-            counts["beans"] += 1
-        for path in sorted(self.config.recipes_dir.glob("*.yaml")):
-            recipe = Recipe.model_validate(self._read_yaml(path))
-            self._index_recipe(recipe, path)
-            counts["recipes"] += 1
-        for path in sorted(self.config.brews_dir.rglob("*.yaml")):
-            brew = BrewRecord.model_validate(self._read_yaml(path))
-            self._index_brew(brew, path)
-            counts["brews"] += 1
-        return counts
+            conn.execute("DELETE FROM beans")
+            conn.execute("DELETE FROM recipes")
+            conn.execute("DELETE FROM brews")
+            for bean, path in beans_rows:
+                self._insert_bean_row(conn, bean, path)
+            for recipe, path in recipe_rows:
+                self._insert_recipe_row(conn, recipe, path)
+            for brew, path in brew_rows:
+                self._insert_brew_row(conn, brew, path)
+
+        return {
+            "beans": len(beans_rows),
+            "recipes": len(recipe_rows),
+            "brews": len(brew_rows),
+        }
 
     # ------------------------------------------------------------------
     # Preset Sync Snapshot
@@ -305,10 +435,23 @@ class JournalStore:
     @staticmethod
     def _write_yaml(path: Path, data: dict[str, Any]) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            yaml.safe_dump(data, sort_keys=False, allow_unicode=True),
-            encoding="utf-8",
+        content = yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
+        fd, tmp_name = tempfile.mkstemp(
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
         )
+        tmp_path = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(content)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_path, path)
+        except Exception:
+            with contextlib.suppress(OSError):
+                tmp_path.unlink()
+            raise
 
     @staticmethod
     def _read_yaml(path: Path) -> dict[str, Any]:

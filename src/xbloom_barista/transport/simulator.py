@@ -3,7 +3,8 @@
 Deliberately independent from our production validator so tests catch real protocol
 and firmware failure modes, including silent failures (missing 8100 handshake,
 stale grind size when 8102 or float32 commit gate fails, non-Pro mode drops,
-fragmented notifications, low water, and refusal bitmasks).
+fragmented notifications, low water, busy brewing, mid-load low water, missing
+MachineInfo refresh, partial 3-slot preset failure, and refusal bitmasks).
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from typing import Literal
 from ..domain import spec
 from ..domain.errors import ErrorCode, ExitCode, XBarError
 from ..protocol import inspector
-from .base import DiscoveredDevice, NotifyCallback, TransportCapabilities
+from .base import DisconnectCallback, DiscoveredDevice, NotifyCallback, TransportCapabilities
 
 
 @dataclass
@@ -30,10 +31,13 @@ class SimMachineState:
     water_enough: int = 1
     grind_size_current: int = 40
     handshaked: bool = False
+    handshake_count: int = 0
     last_dose_8102: int | None = None
     cup_set_8104: bool = False
     armed_recipe_blob: bytes | None = None
+    unloaded_via_8017: bool = False
     slots: dict[int, bytes] = field(default_factory=dict)
+    slot_write_count: int = 0
     start_opcode_received: bool = False
     hot_water_dispensed: bool = False
     received_opcodes: list[int] = field(default_factory=list)
@@ -49,6 +53,7 @@ class SimTransport:
         initial_grind: int = 40,
         initial_mode: Literal["pro", "auto"] = "pro",
         water_enough: int = 1,
+        water_source: Literal["tank", "tap"] = "tank",
         faults: set[str] | None = None,
     ) -> None:
         env_faults = {
@@ -59,20 +64,35 @@ class SimTransport:
         self.state = SimMachineState(
             mode="auto" if self.scenario == "auto-mode" else initial_mode,
             water_enough=0 if self.scenario == "low-water" else water_enough,
+            water_source=water_source,
             grind_size_current=initial_grind,
         )
-        if self.scenario in (
+        known_fault_scenarios = {
             "busy",
+            "busy-brewing",
             "stale-grind",
             "drop-ack",
             "fragment-notify",
             "disconnect-after-dose",
+            "disconnect-on-watch",
             "second-central",
-        ):
+            "no-machine-info",
+            "no-refresh-info",
+            "truncated-machine-info",
+            "low-water-mid-load",
+            "complete-on-watch",
+            "fault-active",
+            "partial-preset-fail",
+        }
+        if self.scenario in known_fault_scenarios:
             self.faults.add(self.scenario)
 
         self._connected = False
         self._callback: NotifyCallback | None = None
+        self._disconnect_cb: DisconnectCallback | None = None
+
+    def set_disconnect_callback(self, callback: DisconnectCallback | None) -> None:
+        self._disconnect_cb = callback
 
     @property
     def kind(self) -> Literal["sim", "ble", "replay"]:
@@ -109,8 +129,10 @@ class SimTransport:
             )
         self._connected = True
         self.state.handshaked = False
+        self.state.handshake_count = 0
         self.state.last_dose_8102 = None
         self.state.cup_set_8104 = False
+        self.state.slot_write_count = 0
         return (await self.discover())[0]
 
     async def subscribe(self, callback: NotifyCallback) -> None:
@@ -118,6 +140,11 @@ class SimTransport:
 
     async def disconnect(self) -> None:
         self._connected = False
+
+    def _drop_link(self) -> None:
+        self._connected = False
+        if self._disconnect_cb is not None:
+            self._disconnect_cb()
 
     def capabilities(self) -> TransportCapabilities:
         return TransportCapabilities(
@@ -144,7 +171,6 @@ class SimTransport:
                 exit_code=ExitCode.SAFETY_REJECTED,
             )
 
-        # Parse raw wire frame independently; silently drop corrupted frames just like firmware
         try:
             pf = inspector.parse_frame(data)
         except Exception:
@@ -158,7 +184,16 @@ class SimTransport:
         if pf.opcode == spec.CMD_HANDSHAKE:
             if len(pf.payload) == 8 and struct.unpack("<II", pf.payload) == (185, 1):
                 self.state.handshaked = True
-                await self._send_frame(self._build_machine_info_frame())
+                self.state.handshake_count += 1
+                send_info = not (
+                    "no-machine-info" in self.faults
+                    or ("no-refresh-info" in self.faults and self.state.handshake_count > 1)
+                )
+                if send_info:
+                    if "truncated-machine-info" in self.faults:
+                        await self._send_frame(self._build_truncated_machine_info_frame())
+                    else:
+                        await self._send_frame(self._build_machine_info_frame())
                 await self._send_frame(self._build_ack_frame(spec.CMD_HANDSHAKE))
                 if self.state.water_enough == 0:
                     await self._send_frame(
@@ -167,9 +202,25 @@ class SimTransport:
                             struct.pack("<I", 0),
                         )
                     )
+                if "busy-brewing" in self.faults:
+                    await self._send_frame(
+                        inspector.build_inbound_frame(
+                            spec.NOTIFY_MACHINE_ACTIVITY,
+                            struct.pack("<I", 34),
+                        )
+                    )
+                if "fault-active" in self.faults:
+                    await self._send_frame(
+                        inspector.build_inbound_frame(40517, struct.pack("<I", 1))
+                    )
+                if (
+                    "disconnect-on-watch" in self.faults
+                    and self.state.armed_recipe_blob is not None
+                    and self.state.handshake_count >= 2
+                ):
+                    self._drop_link()
             return
 
-        # Hostile real-machine behavior: without handshake, silently swallow all bytes!
         if not self.state.handshaked:
             return
 
@@ -188,11 +239,16 @@ class SimTransport:
             await self._send_frame(self._build_machine_info_frame())
             return
 
-        if pf.opcode in (spec.CMD_BACK_TO_HOME, spec.CMD_QUIT_RECIPE, spec.CMD_BREW_STOP):
+        if pf.opcode == spec.CMD_QUIT_RECIPE:
+            self.state.armed_recipe_blob = None
+            self.state.unloaded_via_8017 = True
             await self._send_frame(self._build_ack_frame(pf.opcode))
             return
 
-        # Config/recipe frames require Pro mode (otherwise silently dropped)
+        if pf.opcode in (spec.CMD_BACK_TO_HOME, spec.CMD_BREW_STOP):
+            await self._send_frame(self._build_ack_frame(pf.opcode))
+            return
+
         if (
             pf.opcode
             in (
@@ -219,8 +275,16 @@ class SimTransport:
                 _, _, dose = struct.unpack("<III", pf.payload)
                 self.state.last_dose_8102 = dose
                 await self._send_frame(self._build_ack_frame(pf.opcode))
+                if "low-water-mid-load" in self.faults:
+                    self.state.water_enough = 0
+                    await self._send_frame(
+                        inspector.build_inbound_frame(
+                            spec.NOTIFY_LACK_OF_WATER,
+                            struct.pack("<I", 0),
+                        )
+                    )
                 if "disconnect-after-dose" in self.faults:
-                    self._connected = False
+                    self._drop_link()
             return
 
         if pf.opcode == spec.CMD_SET_CUP:
@@ -235,9 +299,6 @@ class SimTransport:
             decoded = inspector.decode_recipe_blob(pf.payload)
             self.state.armed_recipe_blob = pf.payload
 
-            # Independent firmware grind-size commit gate check:
-            # If 8102 missing OR float32 gate fails OR stale-grind fault injected,
-            # firmware STILL sends ACK but silently retains previous grind_size_current!
             if (
                 pf.opcode == spec.CMD_RECIPE_GRIND
                 and "stale-grind" not in self.faults
@@ -250,11 +311,24 @@ class SimTransport:
                     self.state.grind_size_current = decoded["grinder_byte"]
 
             await self._send_frame(self._build_ack_frame(pf.opcode))
+            if "complete-on-watch" in self.faults:
+                await self._send_frame(
+                    inspector.build_inbound_frame(
+                        spec.NOTIFY_WATER_VOLUME,
+                        struct.pack("<f", float(decoded["wire_total_ml"])),
+                    )
+                )
+                await self._send_frame(
+                    inspector.build_inbound_frame(spec.NOTIFY_ENJOY, b"\x00\x00\x00\x00")
+                )
             return
 
         if pf.opcode == spec.CMD_SLOT_RECIPE_SEND:
             if len(pf.payload) < 9:
                 return
+            self.state.slot_write_count += 1
+            if "partial-preset-fail" in self.faults and self.state.slot_write_count == 2:
+                return  # Drop ACK on slot B after slot A succeeded
             slot_idx = pf.payload[0]
             blob = pf.payload[2:]
             inspector.decode_recipe_blob(blob)
@@ -266,28 +340,37 @@ class SimTransport:
         return inspector.build_inbound_frame(opcode, b"\x00\x00\x00\x00")
 
     def _build_refusal_frame(self, opcode: int, refusal_code: int) -> bytes:
-        # 16-byte payload with refusal bitmask in bytes 12..14 (big-endian) per xbloom-py
         payload = bytearray(16)
         payload[12:15] = refusal_code.to_bytes(3, "big")
         return inspector.build_inbound_frame(opcode, bytes(payload))
 
+    def _build_truncated_machine_info_frame(self) -> bytes:
+        # Only 35 bytes: includes serial/model/fw/water_enough, lacks grind byte 37 & mode bytes 51..55
+        buf = bytearray(35)
+        buf[0:13] = self.state.serial.encode("ascii")[:13].ljust(13, b"\x00")
+        buf[13:19] = self.state.model.encode("ascii")[:6].ljust(6, b"\x00")
+        buf[19:29] = self.state.fw_version.encode("ascii")[:10].ljust(10, b"\x00")
+        buf[29:33] = struct.pack("<f", 101.32)
+        buf[33] = self.state.water_enough & 0xFF
+        buf[34] = 0
+        return inspector.build_inbound_frame(spec.NOTIFY_MACHINE_INFO, bytes(buf))
+
     def _build_machine_info_frame(self) -> bytes:
-        # Authoritative 63-byte MachineInfo layout verified against xbloom-py.ble.decode_notification
         buf = bytearray(63)
         buf[0:13] = self.state.serial.encode("ascii")[:13].ljust(13, b"\x00")
         buf[13:19] = self.state.model.encode("ascii")[:6].ljust(6, b"\x00")
         buf[19:29] = self.state.fw_version.encode("ascii")[:10].ljust(10, b"\x00")
         buf[29:33] = struct.pack("<f", 101.32)
         buf[33] = self.state.water_enough & 0xFF
-        buf[34] = 0  # systemStatus ok
+        buf[34] = 0
         buf[35] = 1
         buf[36] = 1 if self.state.water_source == "tap" else 0
         buf[37] = (self.state.grind_size_current + spec.GRIND_REPORT_OFFSET) & 0xFF
         buf[38] = 1
         buf[39] = 220
-        buf[40] = 1  # tempUnit: 1 = °C
-        buf[41] = 1  # weightUnit: 1 = g
-        buf[42] = 0  # idle ui_state
+        buf[40] = 1
+        buf[41] = 1
+        buf[42] = 0
         mode_hex = "91327856" if self.state.mode == "auto" else "00000000"
         buf[51:55] = bytes.fromhex(mode_hex)
         return inspector.build_inbound_frame(spec.NOTIFY_MACHINE_INFO, bytes(buf))
@@ -296,7 +379,6 @@ class SimTransport:
         if self._callback is None:
             return
         if "fragment-notify" in self.faults:
-            # Split into awkward 7-byte BLE chunks to test NotificationAssembler
             for i in range(0, len(frame), 7):
                 chunk = frame[i : i + 7]
                 res = self._callback(chunk)

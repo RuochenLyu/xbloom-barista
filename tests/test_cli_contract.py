@@ -152,3 +152,86 @@ def test_cli_bilingual_default_zh_english_switch_and_device_watch(
     assert watch_env["simulated"] is True
     assert watch_env["data"]["event_count"] >= 1
     assert trace_file.is_file()
+
+
+def test_cli_config_errors_command_names_kb_export_redact_and_trace_sanitize(
+    tmp_path: Path, monkeypatch
+) -> None:
+    home_dir = tmp_path / "home"
+    home_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("XBAR_HOME", str(home_dir))
+    monkeypatch.setenv("XB_TRANSPORT", "sim")
+
+    # 1. Malformed config.toml MUST emit valid JSON envelope with E_CONFIG (exit 8)
+    cfg_file = home_dir / "config.toml"
+    cfg_file.write_text("not valid toml === [\n", encoding="utf-8")
+    r_bad_cfg = runner.invoke(app, ["doctor", "--json"])
+    assert r_bad_cfg.exit_code == 8
+    bad_cfg_env = json.loads(r_bad_cfg.stdout)
+    assert bad_cfg_env["ok"] is False
+    assert bad_cfg_env["errors"][0]["code"] == "E_CONFIG"
+
+    # 2. Invalid default_transport MUST fail with E_CONFIG (never silently fall back to sim)
+    cfg_file.write_text('default_transport = "bluetooth"\n', encoding="utf-8")
+    r_bad_tr = runner.invoke(app, ["doctor", "--json"])
+    assert r_bad_tr.exit_code == 8
+    assert json.loads(r_bad_tr.stdout)["errors"][0]["code"] == "E_CONFIG"
+    cfg_file.unlink()
+
+    # 3. doctor --redact hides local paths
+    r_red = runner.invoke(app, ["doctor", "--redact", "--json"])
+    assert r_red.exit_code == 0
+    red_data = json.loads(r_red.stdout)["data"]
+    assert red_data["home_dir"] == "<REDACTED_XBAR_HOME>"
+    assert red_data["python_executable"] == "<REDACTED_PYTHON>"
+    assert str(home_dir) not in red_data["home_dir"]
+
+    # 4. brew plan & device status emit accurate command names
+    sample_path = str(REPO_ROOT / "examples/recipes/ethiopia-washed-v1.yaml")
+    r_plan = runner.invoke(app, ["brew", "plan", sample_path, "--json"])
+    assert r_plan.exit_code == 0
+    assert json.loads(r_plan.stdout)["command"] == "brew.plan"
+
+    r_status = runner.invoke(app, ["device", "status", "--transport", "sim", "--json"])
+    assert r_status.exit_code == 0
+    assert json.loads(r_status.stdout)["command"] == "device.status"
+
+    # 5. kb show accepts YAML recipe id and kb export writes valid YAML
+    r_show = runner.invoke(app, ["kb", "show", "recipe-1-17-five-pour-balanced", "--json"])
+    assert r_show.exit_code == 0
+    assert json.loads(r_show.stdout)["data"]["yaml_id"] == "recipe-1-17-five-pour-balanced"
+
+    exported_path = tmp_path / "exported.yaml"
+    r_exp = runner.invoke(
+        app, ["kb", "export", "recipe-1-17-five-pour-balanced", "-o", str(exported_path), "--json"]
+    )
+    assert r_exp.exit_code == 0
+    assert exported_path.is_file()
+    r_reval = runner.invoke(app, ["recipe", "validate", str(exported_path), "--json"])
+    assert r_reval.exit_code == 0
+
+    # 6. trace sanitize CLI command
+    raw_trace = tmp_path / "raw.jsonl"
+    clean_trace = tmp_path / "clean.jsonl"
+    r_rec = runner.invoke(
+        app,
+        [
+            "brew",
+            "load",
+            sample_path,
+            "--transport",
+            "sim",
+            "--record-trace",
+            str(raw_trace),
+            "--json",
+        ],
+    )
+    assert r_rec.exit_code == 0
+    r_san = runner.invoke(
+        app, ["trace", "sanitize", str(raw_trace), "-o", str(clean_trace), "--json"]
+    )
+    assert r_san.exit_code == 0
+    san_env = json.loads(r_san.stdout)
+    assert san_env["ok"] is True
+    assert san_env["data"]["redacted_frames"] >= 1
+    assert clean_trace.is_file()

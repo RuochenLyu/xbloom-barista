@@ -11,6 +11,8 @@
         "size": {
           "anyOf": [
             {
+              "maximum": 80,
+              "minimum": 0,
               "type": "integer"
             },
             {
@@ -18,12 +20,14 @@
             }
           ],
           "default": 55,
-          "description": "Wire grind size 1..80 when enabled",
+          "description": "Wire grind size 1..80 when enabled (null or 0 when disabled)",
           "title": "Size"
         },
         "rpm": {
           "anyOf": [
             {
+              "maximum": 120,
+              "minimum": 0,
               "type": "integer"
             },
             {
@@ -31,7 +35,7 @@
             }
           ],
           "default": 90,
-          "description": "Grinder speed 60..120 in steps of 10",
+          "description": "Grinder speed 60..120 in steps of 10 when enabled",
           "title": "Rpm"
         }
       },
@@ -43,6 +47,8 @@
       "properties": {
         "volume_ml": {
           "description": "Logical pour volume in mL (1..240)",
+          "maximum": 240,
+          "minimum": 1,
           "title": "Volume Ml",
           "type": "integer"
         },
@@ -65,6 +71,8 @@
         "flow_ml_s": {
           "default": 3.0,
           "description": "Flow rate 3.0..3.5 mL/s (step 0.1)",
+          "maximum": 3.5,
+          "minimum": 3.0,
           "title": "Flow Ml S",
           "type": "number"
         },
@@ -81,6 +89,8 @@
         "pause_s": {
           "default": 0,
           "description": "Post-pour dwell/pause in seconds (0..59)",
+          "maximum": 59,
+          "minimum": 0,
           "title": "Pause S",
           "type": "integer"
         },
@@ -293,6 +303,102 @@
       },
       "title": "RecipeProvenance",
       "type": "object"
+    },
+    "RecipeSuitability": {
+      "additionalProperties": false,
+      "description": "Optional structured matching metadata for two-stage recipe recommendation.",
+      "properties": {
+        "roast_levels": {
+          "items": {
+            "enum": [
+              "ultra_light",
+              "light",
+              "light_medium",
+              "medium",
+              "medium_dark",
+              "dark",
+              "unknown"
+            ],
+            "type": "string"
+          },
+          "title": "Roast Levels",
+          "type": "array"
+        },
+        "processes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Processes",
+          "type": "array"
+        },
+        "brew_style": {
+          "anyOf": [
+            {
+              "enum": [
+                "hot",
+                "iced"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Brew Style"
+        },
+        "origins": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Origins",
+          "type": "array"
+        },
+        "varietals": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Varietals",
+          "type": "array"
+        },
+        "rest_days_min": {
+          "anyOf": [
+            {
+              "maximum": 180,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rest Days Min"
+        },
+        "rest_days_max": {
+          "anyOf": [
+            {
+              "maximum": 365,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rest Days Max"
+        },
+        "flavor_targets": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Flavor Targets",
+          "type": "array"
+        }
+      },
+      "title": "RecipeSuitability",
+      "type": "object"
     }
   },
   "additionalProperties": false,
@@ -304,7 +410,9 @@
       "type": "integer"
     },
     "id": {
+      "maxLength": 128,
       "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
       "title": "Id",
       "type": "string"
     },
@@ -316,6 +424,8 @@
     "parent_id": {
       "anyOf": [
         {
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
           "type": "string"
         },
         {
@@ -328,6 +438,8 @@
     "bean_id": {
       "anyOf": [
         {
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
           "type": "string"
         },
         {
@@ -356,19 +468,40 @@
     },
     "dose_g": {
       "description": "Integer coffee dose in grams (matches 8102 wire frame)",
+      "maximum": 25,
+      "minimum": 1,
       "title": "Dose G",
       "type": "integer"
     },
     "ratio": {
-      "description": "Brew ratio denominator (e.g. 16.0 for 1:16)",
+      "description": "Brew ratio denominator in 0.1 steps (e.g. 16.0 for 1:16)",
+      "maximum": 25.0,
+      "minimum": 5.0,
       "title": "Ratio",
       "type": "number"
     },
     "bypass_ml": {
       "default": 0,
-      "description": "Bypass water in mL (must be 0 in v0.1)",
+      "description": "Bypass water in mL (must be 0 in v0.2)",
+      "maximum": 0,
+      "minimum": 0,
       "title": "Bypass Ml",
       "type": "integer"
+    },
+    "ice_g": {
+      "anyOf": [
+        {
+          "maximum": 300,
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Optional server ice weight in grams for flash-iced pour-over recipes",
+      "title": "Ice G"
     },
     "grinder": {
       "$ref": "#/$defs/GrinderConfig"
@@ -389,6 +522,18 @@
       },
       "title": "Tags",
       "type": "array"
+    },
+    "suitability": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RecipeSuitability"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Optional structured applicability metadata for recipe recommendation"
     },
     "provenance": {
       "anyOf": [

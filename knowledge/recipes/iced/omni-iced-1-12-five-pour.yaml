@@ -6,6 +6,7 @@ dripper: omni
 dose_g: 15
 ratio: 12.0
 bypass_ml: 0
+ice_g: 100
 grinder:
   enabled: true
   size: 50
@@ -65,12 +66,12 @@ provenance:
   author: xbloom-barista
   method: omni-iced-1-12-five-pour
   verified_on_hardware: false
-  target_profile: 芳香立体、果酸明快、加 100g 冰块后总液量 280mL（~1:18.7 冰爽感）的经典五段冰手冲
+  target_profile: 芳香立体、果酸明快的经典五段冰手冲（180mL 热水 + 100g 冰，名义投入总液比 1:18.7，扣除持水实得约 250mL）
   rationale: 对标 xBloom Studio 热门 1:12（15g / 180mL）五段式冰咖啡结构：较 1:10 略多 30mL 热萃水量，在五段精细脉冲下更易拉高浅烘豆的甜感与完整花果层次，同时避免浓缩段过萃发苦。
-notes: 物理准备提醒：冲煮前在接液杯/分享壶预先放入 90–110 g 实心冰块，冲完轻摇融冰即可饮用。
+notes: 物理准备提醒：冲煮前在接液杯/分享壶预先放入 90–110 g 实心冰块（名义总投入 280 mL，扣除粉床持水后实际饮品液重约 250 g）。
 i18n:
   en:
     name: Omni 1:12 Iced Coffee 5-Pour (Over 100g Ice)
-    target_profile: Aromatic, vibrant flash-brewed iced coffee with full sweetness and ~280 mL total liquid over ice
+    target_profile: Aromatic, vibrant flash-brewed iced coffee (180 mL water + 100 g ice nominal input, ~250 g net yield)
     rationale: Five short pulses (40 + 4x35 = 180 mL) at 1:12 extract sweeter fruit layers than tighter 1:10 pours while tapering 93→89°C to keep the finish crisp.
-    notes: Pre-load 90–110 g solid ice in the server before starting; swirl after drawdown.
+    notes: Pre-load 90–110 g solid ice in the server (280 mL nominal input, ~250 g net yield after coffee-bed retention); swirl after drawdown.

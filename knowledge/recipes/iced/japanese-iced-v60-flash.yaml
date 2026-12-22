@@ -6,6 +6,7 @@ dripper: other
 dose_g: 16
 ratio: 10.0
 bypass_ml: 0
+ice_g: 100
 grinder:
   enabled: true
   size: 47
@@ -49,7 +50,7 @@ provenance:
   method: v60-japanese-flash-iced
   verified_on_hardware: false
   target_profile: 冰爽透亮、柑橘与热带果香瞬间锁香，融冰后浓度平衡不水薄
-  rationale: V60 下水快且浓缩热萃仅用 160 mL 热水，研磨细至 47 格并配 20 s 停顿拉满萃取率；落入 100 g 预置冰块后总液量约 260 mL（等效 ~1:16.25）。
+  rationale: V60 下水快且浓缩热萃仅用 160 mL 热水，研磨细至 47 格并配 20 s 停顿拉满萃取率；落入 100 g 预置冰块后名义总投入 260 mL（名义比例 ~1:16.25，扣除持水实得约 228 g）。
 notes: 物理准备提醒：安装第三方 V60 滤杯（dripper=other），在承接壶内预先加入 100 g 实心冰块后再物理确认启动。
 i18n:
   en:

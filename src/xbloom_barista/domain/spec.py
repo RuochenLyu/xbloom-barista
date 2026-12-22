@@ -43,7 +43,7 @@ CMD_BREW_PAUSE = 40518
 CMD_BREW_STOP = 40519
 CMD_BREW_RESUME = 40524
 
-# Dangerous opcodes that trigger physical grinding or hot-water dispensing.
+# Dangerous opcodes that trigger or resume physical grinding or hot-water dispensing.
 # NEVER allowed in load-only or preset-sync command plans.
 FORBIDDEN_START_OPCODES: frozenset[int] = frozenset(
     {
@@ -51,6 +51,7 @@ FORBIDDEN_START_OPCODES: frozenset[int] = frozenset(
         4506,  # APP_BREWER_START
         3500,  # APP_GRINDER_START
         4512,  # APP_TEA_RECIP_MAKE
+        40524,  # CMD_BREW_RESUME (resumes hot-water dispensing)
     }
 )
 
@@ -85,6 +86,14 @@ NOTIFY_ENJOY = 40512
 NOTIFY_BREW_ABANDONED = 40513
 NOTIFY_BREW_PAUSED = 40515
 NOTIFY_BREW_RESUMED = 40516
+NOTIFY_EXTRA_PAUSED_OPCODES: frozenset[int] = frozenset({9009, 9010})
+NOTIFY_EXTRA_RESUMED_OPCODES: frozenset[int] = frozenset({9011})
+NOTIFY_FAULT_OPCODES: frozenset[int] = frozenset({8203, 8204, 40517})
+
+# 8023 machine activity codes documented by upstream xbloom-py
+ACTIVITY_IDLE_CODES: frozenset[int] = frozenset({0, 1})
+ACTIVITY_BUSY_CODES: frozenset[int] = frozenset({16, 30, 34, 35, 36})
+ACTIVITY_PAUSED_CODES: frozenset[int] = frozenset({31})
 
 # ---------------------------------------------------------------------------
 # Hardware parameter limits (xBloom Studio J15, FW V12.0D.500 baseline)
@@ -246,3 +255,30 @@ def wire_to_temperature_label(wire_byte: int) -> int | str:
     if wire_byte == TEMP_BP_WIRE:
         return "BP"
     return wire_byte
+
+
+def normalize_water_source_token(value: str | None) -> str:
+    """Unify config ('plumbed'/'tank') and MachineInfo ('tap'/'tank') water source tokens."""
+    if not value:
+        return "unknown"
+    tok = value.strip().lower()
+    if tok in ("plumbed", "tap"):
+        return "plumbed"
+    if tok == "tank":
+        return "tank"
+    return "unknown"
+
+
+def effective_water_limit_ml(config_source: str, device_source: str | None = None) -> int:
+    """Return conservative hardware water limit.
+
+    Allows >500 mL ONLY when config explicitly declares plumbed AND (if connected)
+    the machine itself confirms tap/plumbed supply.
+    """
+    cfg_norm = normalize_water_source_token(config_source)
+    if device_source is None:
+        return WATER_PLUMBED_MAX_ML if cfg_norm == "plumbed" else WATER_TANK_HARD_MAX_ML
+    dev_norm = normalize_water_source_token(device_source)
+    if cfg_norm == "plumbed" and dev_norm == "plumbed":
+        return WATER_PLUMBED_MAX_ML
+    return WATER_TANK_HARD_MAX_ML

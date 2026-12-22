@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from datetime import date, datetime
 from typing import Any, Literal
 
@@ -16,6 +17,21 @@ SlotName = Literal["A", "B", "C"]
 RoastLevel = Literal[
     "ultra_light", "light", "light_medium", "medium", "medium_dark", "dark", "unknown"
 ]
+BrewStyle = Literal["hot", "iced"]
+
+SAFE_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+
+
+def _validate_safe_identifier(value: str, field_name: str) -> str:
+    if not isinstance(value, str):
+        raise ValueError(f"'{field_name}' must be a string identifier.")
+    cleaned = value.strip()
+    if not cleaned or ".." in cleaned or not SAFE_ID_PATTERN.match(cleaned):
+        raise ValueError(
+            f"'{field_name}'={value!r} is not a safe identifier "
+            "(allowed: ASCII letters/digits/._-, starting with alphanumeric, max 128 chars, no '..')."
+        )
+    return cleaned
 
 
 def _reject_bool_or_nonfinite(value: Any, field_name: str) -> Any:
@@ -26,21 +42,51 @@ def _reject_bool_or_nonfinite(value: Any, field_name: str) -> Any:
     return value
 
 
+def _to_strict_float(value: Any, field_name: str) -> float:
+    _reject_bool_or_nonfinite(value, field_name)
+    if value is None or isinstance(value, (list, dict, set, tuple)):
+        raise ValueError(f"'{field_name}' must be a finite number.")
+    try:
+        out = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"'{field_name}' must be a number, got {value!r}.") from exc
+    if not math.isfinite(out):
+        raise ValueError(f"'{field_name}' must be finite.")
+    return out
+
+
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid", validate_assignment=True)
 
 
 class GrinderConfig(StrictModel):
     enabled: bool = True
-    size: int | None = Field(default=55, description="Wire grind size 1..80 when enabled")
-    rpm: int | None = Field(default=90, description="Grinder speed 60..120 in steps of 10")
+    size: int | None = Field(
+        default=55,
+        ge=0,
+        le=spec.GRIND_MAX,
+        description="Wire grind size 1..80 when enabled (null or 0 when disabled)",
+    )
+    rpm: int | None = Field(
+        default=90,
+        ge=0,
+        le=spec.RPM_MAX,
+        description="Grinder speed 60..120 in steps of 10 when enabled",
+    )
 
     @field_validator("size", "rpm", mode="before")
     @classmethod
     def _no_bool(cls, v: Any, info: Any) -> Any:
         if v is None:
             return None
-        return _reject_bool_or_nonfinite(v, info.field_name)
+        _reject_bool_or_nonfinite(v, info.field_name)
+        if isinstance(v, float):
+            if not v.is_integer():
+                raise ValueError(f"'{info.field_name}' must be an integer, got {v}.")
+            return int(v)
+        if not isinstance(v, int):
+            raise ValueError(f"'{info.field_name}' must be an integer.")
+        return v
 
     @model_validator(mode="after")
     def _check_enabled_consistency(self) -> GrinderConfig:
@@ -66,13 +112,28 @@ class GrinderConfig(StrictModel):
 
 
 class PourStep(StrictModel):
-    volume_ml: int = Field(..., description="Logical pour volume in mL (1..240)")
+    volume_ml: int = Field(
+        ...,
+        ge=spec.POUR_VOLUME_MIN_ML,
+        le=spec.POUR_VOLUME_MAX_ML,
+        description="Logical pour volume in mL (1..240)",
+    )
     temperature: int | Literal["RT", "BP"] = Field(
         ..., description="Discrete wire temp: 'RT', integer 40..95 °C, or 'BP'"
     )
-    flow_ml_s: float = Field(default=3.0, description="Flow rate 3.0..3.5 mL/s (step 0.1)")
+    flow_ml_s: float = Field(
+        default=3.0,
+        ge=spec.FLOW_MIN_ML_S,
+        le=spec.FLOW_MAX_ML_S,
+        description="Flow rate 3.0..3.5 mL/s (step 0.1)",
+    )
     pattern: PatternName = Field(default="spiral")
-    pause_s: int = Field(default=0, description="Post-pour dwell/pause in seconds (0..59)")
+    pause_s: int = Field(
+        default=0,
+        ge=spec.PAUSE_MIN_S,
+        le=spec.PAUSE_MAX_S,
+        description="Post-pour dwell/pause in seconds (0..59)",
+    )
     agitate_before: bool = False
     agitate_after: bool = False
     label: str | None = None
@@ -90,8 +151,7 @@ class PourStep(StrictModel):
     @field_validator("flow_ml_s", mode="before")
     @classmethod
     def _strict_flow(cls, v: Any) -> float:
-        _reject_bool_or_nonfinite(v, "flow_ml_s")
-        val = round(float(v), 2)
+        val = round(_to_strict_float(v, "flow_ml_s"), 2)
         if val < spec.FLOW_MIN_ML_S or val > spec.FLOW_MAX_ML_S:
             raise ValueError(
                 f"flow_ml_s={val} out of xBloom Studio range [{spec.FLOW_MIN_ML_S}, {spec.FLOW_MAX_ML_S}]."
@@ -128,22 +188,6 @@ class PourStep(StrictModel):
             )
         raise ValueError(f"Invalid temperature {v!r}.")
 
-    @field_validator("volume_ml")
-    @classmethod
-    def _check_volume(cls, v: int) -> int:
-        if not (spec.POUR_VOLUME_MIN_ML <= v <= spec.POUR_VOLUME_MAX_ML):
-            raise ValueError(
-                f"volume_ml={v} out of range [{spec.POUR_VOLUME_MIN_ML}, {spec.POUR_VOLUME_MAX_ML}]."
-            )
-        return v
-
-    @field_validator("pause_s")
-    @classmethod
-    def _check_pause(cls, v: int) -> int:
-        if not (spec.PAUSE_MIN_S <= v <= spec.PAUSE_MAX_S):
-            raise ValueError(f"pause_s={v} out of range [{spec.PAUSE_MIN_S}, {spec.PAUSE_MAX_S}].")
-        return v
-
     @property
     def wire_temperature(self) -> int:
         return spec.temperature_to_wire(self.temperature)
@@ -156,6 +200,19 @@ class RecipeLocaleText(StrictModel):
         default=None, description="Localized flavor/body target profile"
     )
     rationale: str | None = Field(default=None, description="Localized extraction rationale")
+
+
+class RecipeSuitability(StrictModel):
+    """Optional structured matching metadata for two-stage recipe recommendation."""
+
+    roast_levels: list[RoastLevel] = Field(default_factory=list)
+    processes: list[str] = Field(default_factory=list)
+    brew_style: BrewStyle | None = None
+    origins: list[str] = Field(default_factory=list)
+    varietals: list[str] = Field(default_factory=list)
+    rest_days_min: int | None = Field(default=None, ge=0, le=180)
+    rest_days_max: int | None = Field(default=None, ge=0, le=365)
+    flavor_targets: list[str] = Field(default_factory=list)
 
 
 class RecipeProvenance(StrictModel):
@@ -173,15 +230,33 @@ class RecipeProvenance(StrictModel):
 
 class Recipe(StrictModel):
     schema_version: Literal[1] = 1
-    id: str = Field(..., min_length=1)
+    id: str = Field(..., min_length=1, max_length=128, pattern=SAFE_ID_PATTERN.pattern)
     name: str = Field(..., min_length=1)
-    parent_id: str | None = None
-    bean_id: str | None = None
+    parent_id: str | None = Field(default=None, max_length=128, pattern=SAFE_ID_PATTERN.pattern)
+    bean_id: str | None = Field(default=None, max_length=128, pattern=SAFE_ID_PATTERN.pattern)
     device: Literal["xbloom-studio"] = "xbloom-studio"
     dripper: DripperName = "omni"
-    dose_g: int = Field(..., description="Integer coffee dose in grams (matches 8102 wire frame)")
-    ratio: float = Field(..., description="Brew ratio denominator (e.g. 16.0 for 1:16)")
-    bypass_ml: int = Field(default=0, description="Bypass water in mL (must be 0 in v0.1)")
+    dose_g: int = Field(
+        ...,
+        ge=1,
+        le=25,
+        description="Integer coffee dose in grams (matches 8102 wire frame)",
+    )
+    ratio: float = Field(
+        ...,
+        ge=spec.RATIO_MIN,
+        le=spec.RATIO_MAX,
+        description="Brew ratio denominator in 0.1 steps (e.g. 16.0 for 1:16)",
+    )
+    bypass_ml: int = Field(
+        default=0, ge=0, le=0, description="Bypass water in mL (must be 0 in v0.2)"
+    )
+    ice_g: int | None = Field(
+        default=None,
+        ge=0,
+        le=300,
+        description="Optional server ice weight in grams for flash-iced pour-over recipes",
+    )
     grinder: GrinderConfig = Field(default_factory=GrinderConfig)
     pours: list[PourStep] = Field(
         ..., min_length=spec.POUR_COUNT_MIN, max_length=spec.POUR_COUNT_MAX
@@ -190,12 +265,28 @@ class Recipe(StrictModel):
         default_factory=list,
         description="Searchable metadata tags (process, roast, dripper, style, origin)",
     )
+    suitability: RecipeSuitability | None = Field(
+        default=None,
+        description="Optional structured applicability metadata for recipe recommendation",
+    )
     provenance: RecipeProvenance | None = None
     notes: str | None = None
     i18n: dict[str, RecipeLocaleText] = Field(
         default_factory=dict,
         description="Optional localized text overrides keyed by language code (e.g. 'en')",
     )
+
+    @field_validator("id", mode="before")
+    @classmethod
+    def _validate_id(cls, v: Any) -> str:
+        return _validate_safe_identifier(v, "id")
+
+    @field_validator("parent_id", "bean_id", mode="before")
+    @classmethod
+    def _validate_optional_ids(cls, v: Any, info: Any) -> str | None:
+        if v is None:
+            return None
+        return _validate_safe_identifier(v, info.field_name)
 
     @field_validator("dose_g", "bypass_ml", mode="before")
     @classmethod
@@ -204,21 +295,39 @@ class Recipe(StrictModel):
         if isinstance(v, float):
             if not v.is_integer():
                 raise ValueError(
-                    f"'{info.field_name}' must be an integer in v0.1 (wire 8102 uses integer grams), got {v}."
+                    f"'{info.field_name}' must be an integer (wire 8102 uses integer grams), got {v}."
                 )
             v = int(v)
         if not isinstance(v, int):
             raise ValueError(f"'{info.field_name}' must be an integer.")
         return v
 
+    @field_validator("ice_g", mode="before")
+    @classmethod
+    def _strict_optional_int(cls, v: Any) -> int | None:
+        if v is None:
+            return None
+        _reject_bool_or_nonfinite(v, "ice_g")
+        if isinstance(v, float):
+            if not v.is_integer():
+                raise ValueError(f"'ice_g' must be an integer, got {v}.")
+            return int(v)
+        if not isinstance(v, int):
+            raise ValueError("'ice_g' must be an integer.")
+        return v
+
     @field_validator("ratio", mode="before")
     @classmethod
     def _strict_ratio(cls, v: Any) -> float:
-        _reject_bool_or_nonfinite(v, "ratio")
-        val = round(float(v), 2)
+        val = _to_strict_float(v, "ratio")
         if not (spec.RATIO_MIN <= val <= spec.RATIO_MAX):
             raise ValueError(f"ratio={val} out of range [{spec.RATIO_MIN}, {spec.RATIO_MAX}].")
-        return val
+        tenths = round(val * 10)
+        if abs(val * 10 - tenths) > 1e-6:
+            raise ValueError(
+                f"ratio={val} must use 0.1 increments to match firmware ratio_byte (e.g. 16.0 or 16.5)."
+            )
+        return round(tenths / 10.0, 1)
 
     @property
     def total_pour_water_ml(self) -> int:
@@ -227,6 +336,11 @@ class Recipe(StrictModel):
     @property
     def planned_water_ml(self) -> int:
         return self.total_pour_water_ml + self.bypass_ml
+
+    @property
+    def nominal_total_liquid_ml(self) -> int:
+        """Total brew water plus server ice (nominal input before bed water retention)."""
+        return self.planned_water_ml + (self.ice_g or 0)
 
     @property
     def estimated_brew_time_s(self) -> int:
@@ -349,7 +463,7 @@ class SlotManifest(StrictModel):
 # ---------------------------------------------------------------------------
 class Bean(StrictModel):
     schema_version: Literal[1] = 1
-    id: str
+    id: str = Field(..., min_length=1, max_length=128, pattern=SAFE_ID_PATTERN.pattern)
     name: str
     roaster: str | None = None
     origin: str | None = None
@@ -364,6 +478,11 @@ class Bean(StrictModel):
     confidence: dict[str, Literal["high", "medium", "low"]] = Field(default_factory=dict)
     notes: str | None = None
     created_at: datetime | None = None
+
+    @field_validator("id", mode="before")
+    @classmethod
+    def _validate_id(cls, v: Any) -> str:
+        return _validate_safe_identifier(v, "id")
 
     def days_off_roast(self, on_date: date | None = None) -> int | None:
         if self.roast_date is None:
@@ -402,11 +521,12 @@ class TastingFeedback(StrictModel):
 class BrewExecution(StrictModel):
     transport: Literal["sim", "ble", "replay"]
     simulated: bool
-    status: Literal["armed", "completed", "aborted", "unknown", "failed"]
+    status: Literal["armed", "brewing", "paused", "completed", "aborted", "unknown", "failed"]
     firmware_version: str | None = None
     device_serial: str | None = None
     acknowledged_opcodes: list[int] = Field(default_factory=list)
     readback_grind: int | None = None
+    readback_status: Literal["verified", "mismatch", "unavailable", "not_applicable"] = "verified"
     planned_water_ml: int | None = None
     reported_water_ml: float | None = None
     raw_scale_g: float | None = None
@@ -417,16 +537,28 @@ class BrewExecution(StrictModel):
 
 class BrewRecord(StrictModel):
     schema_version: Literal[1] = 1
-    id: str
+    id: str = Field(..., min_length=1, max_length=128, pattern=SAFE_ID_PATTERN.pattern)
     created_at: datetime
-    bean_id: str | None = None
+    bean_id: str | None = Field(default=None, max_length=128, pattern=SAFE_ID_PATTERN.pattern)
     days_off_roast: int | None = None
-    recipe_id: str
+    recipe_id: str = Field(..., min_length=1, max_length=128, pattern=SAFE_ID_PATTERN.pattern)
     recipe_hash: str
     recipe_snapshot: dict[str, Any]
     compiled_summary: dict[str, Any]
     execution: BrewExecution
     tasting: TastingFeedback | None = None
+
+    @field_validator("id", "recipe_id", mode="before")
+    @classmethod
+    def _validate_ids(cls, v: Any, info: Any) -> str:
+        return _validate_safe_identifier(v, info.field_name)
+
+    @field_validator("bean_id", mode="before")
+    @classmethod
+    def _validate_bean_id(cls, v: Any) -> str | None:
+        if v is None:
+            return None
+        return _validate_safe_identifier(v, "bean_id")
 
 
 class RefinementChange(StrictModel):

@@ -3,7 +3,7 @@
 This repository builds `xbloom-barista` (`xbar` CLI + `xbar-mcp` optional stdio server + bilingual coffee knowledge & curated recipe base + Agent Skill) for the xBloom Studio coffee machine.
 
 ## Core Invariants (Never Violate)
-1. **Safety boundary**: `load` MUST NEVER emit start/execute opcodes (`8002`, `4506`, `3500`, `4512`). All outgoing wire frames go through `protocol/inspector.py`'s forbidden-opcode check. Neither CLI nor MCP may expose `brew start`.
+1. **Safety boundary**: `load` MUST NEVER emit start/resume/execute opcodes (`8002`, `4506`, `3500`, `4512`, `40524`). All outgoing wire frames go through `protocol/inspector.py`'s forbidden-opcode check. Neither CLI nor MCP may expose `brew start`.
 2. **Protocol isolation**: Only `src/xbloom_barista/protocol/xbloom_adapter.py` and `src/xbloom_barista/services/community_service.py` may import `xbloom`. Keep `bleak` lazily imported inside `transport/bleak_transport.py` (enforced by AST tests).
 3. **Independent verification**: Never trust upstream encoders blindly. Every compiled recipe is independently decoded by `protocol/inspector.py` and checked against the firmware float32 grind-size commit gate.
 4. **Personal data separation**: Personal beans, brews, telemetry, and device configs live outside this repo under `XBAR_HOME` (default `~/.xbloom-barista`). Never commit personal logs, real device serials, or CoreBluetooth UUIDs.

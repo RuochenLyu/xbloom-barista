@@ -10,6 +10,7 @@ from ..config import WaterSource
 from ..domain.errors import ErrorCode, ExitCode, XBarError
 from ..domain.models import CommandPlan, CompiledRecipe, Recipe, ValidationReport
 from ..validation.validator import (
+    allocate_pour_volumes,
     compile_recipe,
     normalize_recipe,
     parse_recipe_text,
@@ -98,26 +99,48 @@ def scale_recipe(
     dose_g: int | None = None,
     ratio: float | None = None,
     water_source: WaterSource = "tank",
+    new_id: str | None = None,
 ) -> tuple[Recipe, list[str]]:
-    """Scale dose and/or ratio proportionally, then normalize onto the float32 commit gate."""
+    """Scale dose and/or ratio with exact bounded allocation, then align onto float32 commit gate."""
     data = recipe.model_dump()
-    if dose_g is not None:
-        data["dose_g"] = int(dose_g)
-    if ratio is not None:
-        data["ratio"] = round(float(ratio), 1)
-    target_approx = round(data["dose_g"] * data["ratio"])
-    orig_total = sum(p["volume_ml"] for p in data["pours"])
-    if orig_total > 0:
-        for p in data["pours"]:
-            p["volume_ml"] = max(1, round(p["volume_ml"] * target_approx / orig_total))
+    target_dose = int(dose_g) if dose_g is not None else recipe.dose_g
+    target_ratio = round(float(ratio), 1) if ratio is not None else recipe.ratio
+    data["dose_g"] = target_dose
+    data["ratio"] = target_ratio
+
+    # Keep recipe history immutable by deriving a child version ID when scaling
+    if new_id:
+        data["parent_id"] = recipe.id
+        data["id"] = new_id
+    elif dose_g is not None or ratio is not None:
+        data["parent_id"] = recipe.id
+        ratio_slug = str(target_ratio).replace(".", "_")
+        candidate_id = f"{recipe.id}-s{target_dose}g-r{ratio_slug}"[:128]
+        if candidate_id != recipe.id:
+            data["id"] = candidate_id
+
+    target_approx = round(target_dose * target_ratio)
+    orig_vols = [p["volume_ml"] for p in data["pours"]]
+    # Pre-allocate within 1..240 mL per pour BEFORE constructing strict Recipe model
+    allocated = allocate_pour_volumes(orig_vols, target_approx)
+    for pour, vol in zip(data["pours"], allocated, strict=True):
+        pour["volume_ml"] = vol
+
     candidate = Recipe.model_validate(data)
-    return normalize_recipe(candidate, water_source=water_source)
+    normalized, norm_adj = normalize_recipe(candidate, water_source=water_source)
+    adjustments: list[str] = []
+    if allocated != orig_vols or target_dose != recipe.dose_g or target_ratio != recipe.ratio:
+        adjustments.append(
+            f"scaled recipe {recipe.dose_g}g/1:{recipe.ratio} -> {target_dose}g/1:{target_ratio}, pours {orig_vols} -> {allocated}"
+        )
+    adjustments.extend(norm_adj)
+    return normalized, adjustments
 
 
 def diff_recipes(a: Recipe, b: Recipe) -> list[dict[str, Any]]:
     """Produce a concise structured parameter diff between two recipes."""
     changes: list[dict[str, Any]] = []
-    for field in ("dripper", "dose_g", "ratio", "bypass_ml"):
+    for field in ("dripper", "dose_g", "ratio", "bypass_ml", "ice_g"):
         va, vb = getattr(a, field), getattr(b, field)
         if va != vb:
             changes.append({"path": field, "from": va, "to": vb})

@@ -6,6 +6,7 @@ dripper: omni
 dose_g: 15
 ratio: 10.0
 bypass_ml: 0
+ice_g: 100
 grinder:
   enabled: true
   size: 48

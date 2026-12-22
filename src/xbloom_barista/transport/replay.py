@@ -1,4 +1,4 @@
-"""JSONL BLE trace recorder and deterministic ReplayTransport for CI regression testing."""
+"""JSONL BLE trace recorder, sanitizer (CRC-preserving serial redaction), and ReplayTransport."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from typing import Any, Literal
 
 from ..domain.errors import ErrorCode, ExitCode, XBarError
 from ..protocol import inspector
-from .base import DiscoveredDevice, NotifyCallback, TransportCapabilities
+from .base import DisconnectCallback, DiscoveredDevice, NotifyCallback, TransportCapabilities
 
 
 @dataclass
@@ -38,7 +38,11 @@ class TraceEvent:
 
 
 class TraceRecorder:
-    """Appends sanitized tx/rx BLE frames to a JSONL file."""
+    """Appends raw tx/rx BLE frames to a local JSONL file.
+
+    Note: Raw traces may include the machine's ASCII serial inside 40521 MachineInfo frames.
+    Run ``sanitize_trace_file()`` (``xbar trace sanitize``) before committing or sharing traces.
+    """
 
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -69,16 +73,63 @@ class TraceRecorder:
             fh.write(ev.to_json_line() + "\n")
 
 
+def sanitize_trace_file(
+    source: Path,
+    destination: Path,
+    *,
+    replacement_serial: str = "XBJ15REDACTED",
+) -> dict[str, Any]:
+    """Redact serial numbers inside recorded MachineInfo frames while recomputing valid CRC16."""
+    if not source.is_file():
+        raise XBarError(
+            ErrorCode.E_NOT_FOUND,
+            f"Trace file not found: {source}",
+            exit_code=ExitCode.STORAGE_OR_CONFIG_ERROR,
+        )
+    out_lines: list[str] = []
+    total = 0
+    redacted_count = 0
+    for line in source.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        total += 1
+        entry = json.loads(line)
+        raw_hex = entry.get("raw_hex")
+        if isinstance(raw_hex, str) and raw_hex:
+            new_bytes, changed = inspector.sanitize_frame(
+                bytes.fromhex(raw_hex), replacement_serial=replacement_serial
+            )
+            if changed:
+                entry["raw_hex"] = new_bytes.hex()
+                redacted_count += 1
+        out_lines.append(json.dumps(entry, ensure_ascii=False))
+
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text("\n".join(out_lines) + ("\n" if out_lines else ""), encoding="utf-8")
+    return {
+        "source": str(source),
+        "destination": str(destination),
+        "total_events": total,
+        "redacted_frames": redacted_count,
+        "replacement_serial": replacement_serial,
+    }
+
+
 class ReplayTransport:
     """Replays recorded BLE traces, asserting outbound tx matches and injecting recorded rx."""
 
-    def __init__(self, trace_path: Path, *, strict_bytes: bool = False) -> None:
+    def __init__(self, trace_path: Path, *, strict_bytes: bool = True) -> None:
         self.trace_path = trace_path
         self.strict_bytes = strict_bytes
         self._events = self._load_trace(trace_path)
         self._cursor = 0
         self._connected = False
         self._callback: NotifyCallback | None = None
+        self._disconnect_cb: DisconnectCallback | None = None
+
+    def set_disconnect_callback(self, callback: DisconnectCallback | None) -> None:
+        self._disconnect_cb = callback
 
     @staticmethod
     def _load_trace(path: Path) -> list[dict[str, Any]]:
@@ -134,7 +185,6 @@ class ReplayTransport:
                 "ReplayTransport is not connected.",
                 exit_code=ExitCode.TIMEOUT_OR_LINK_LOST,
             )
-        # Advance to next expected tx event
         while self._cursor < len(self._events) and self._events[self._cursor]["direction"] == "rx":
             rx_bytes = bytes.fromhex(self._events[self._cursor]["raw_hex"])
             self._cursor += 1
@@ -164,7 +214,6 @@ class ReplayTransport:
             )
         self._cursor += 1
 
-        # Emit all consecutive rx events triggered by this tx
         while self._cursor < len(self._events) and self._events[self._cursor]["direction"] == "rx":
             rx_bytes = bytes.fromhex(self._events[self._cursor]["raw_hex"])
             self._cursor += 1

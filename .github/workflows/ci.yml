@@ -7,10 +7,17 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
-        python-version: ["3.12", "3.13"]
+        include:
+          - os: ubuntu-latest
+            python-version: "3.12"
+          - os: ubuntu-latest
+            python-version: "3.13"
+          - os: macos-latest
+            python-version: "3.12"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -19,12 +26,30 @@ jobs:
       - name: Install package and dev dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[dev]"
+          pip install -e ".[dev,mcp]"
       - name: Check formatting with ruff
         run: ruff format --check src tests
       - name: Lint with ruff
         run: ruff check src tests
-      - name: Run offline test suite & recipe knowledge validation
+      - name: Run offline test suite, MCP contract & recipe knowledge validation
         env:
           XB_TRANSPORT: sim
         run: pytest -v
+
+  wheel-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build wheel and verify standalone install outside repo checkout
+        run: |
+          python -m pip install --upgrade pip build
+          python -m build --wheel --outdir dist
+          python -m venv /tmp/xbar-wheel-test
+          /tmp/xbar-wheel-test/bin/pip install dist/*.whl
+          cd /tmp
+          /tmp/xbar-wheel-test/bin/xbar doctor --redact --json
+          /tmp/xbar-wheel-test/bin/xbar kb show recipe-1-17-five-pour-balanced --json > /dev/null
+          /tmp/xbar-wheel-test/bin/python -c "import json, subprocess; d = json.loads(subprocess.check_output(['/tmp/xbar-wheel-test/bin/xbar', 'kb', 'recipes', '--json'])); assert d['ok'] and d['data']['count'] >= 31, d"

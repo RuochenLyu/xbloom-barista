@@ -17,7 +17,7 @@ Built for a seamless **bean-bag photo → AI extraction reasoning → 4-layer ha
 
 ## Safety Model
 
-- **Load and Start are strictly separated.** `xbar brew load` constructs only `[8100, 8102, 8104, 8001/8004]` and passes every outgoing frame through a byte-level forbidden-opcode firewall rejecting `8002`, `4506`, `3500`, and `4512`. Neither CLI nor `xbar-mcp` exposes `brew start`.
+- **Load and Start are strictly separated.** `xbar brew load` constructs only `[8100, 8102, 8104, 8001/8004]` and passes every outgoing frame through a byte-level forbidden-opcode firewall rejecting `8002`, `4506`, `3500`, `4512`, and `40524`. Neither CLI nor `xbar-mcp` exposes `brew start`.
 - **Offline-first by default.** `--transport` defaults to `sim` (a hostile stateful firmware simulator) unless `--transport ble` is passed or `default_transport = "ble"` is configured. Every `--json` envelope includes `transport` and `simulated`.
 - **No silent recipe mutation.** `xbar recipe validate` only diagnoses errors; `xbar recipe normalize` produces an explicit, diffable candidate recipe.
 - **3-slot preset manifest.** Writing a single A/B/C slot can leave xBloom Studio stuck on `RETRY`; `xbar preset plan` / `xbar preset sync` manage all three slots explicitly with a confirmation hash.
@@ -42,7 +42,7 @@ xbar kb recipes --ratio 17 --pours 5 --lang en
 xbar kb recipes --group iced --lang en
 xbar kb search "washed light" --lang en
 
-# Live unauthenticated search & import from 2,000+ xBloom official/community recipes
+# Live unauthenticated search & import from 2,000+ xBloom official/community recipes (requires `pip install -e ".[community]"`)
 xbar community search "1:17" --source official --lang en --json
 xbar community import 1065 -o candidate.yaml --json
 

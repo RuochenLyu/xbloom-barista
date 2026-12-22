@@ -236,3 +236,120 @@ def test_architecture_protocol_isolation_invariants() -> None:
                     assert rel == "transport/bleak_transport.py", (
                         f"Protocol isolation violation: '{rel}' imports 'bleak'"
                     )
+
+
+def test_kb_show_resolves_all_yaml_ids_and_continuous_chinese_search() -> None:
+    kb = KnowledgeBase(REPO_ROOT / "knowledge")
+    all_recipes = kb.list_all_curated_recipes()
+    assert len(all_recipes) >= 41
+    for r in all_recipes:
+        shown = kb.show(r.id)
+        assert shown["yaml_id"] == r.id
+        indexed = kb.get_recipe(r.id)
+        assert indexed.recipe.id == r.id
+
+    # Continuous Chinese query without spaces must match Ethiopian washed light recipes
+    hits = kb.search("埃塞水洗浅烘")
+    assert len(hits) >= 1
+    assert hits[0]["id"].upper() != "CATALOG"
+    assert any("ethiopia" in h["id"] or "washed" in h["id"] for h in hits[:3])
+
+
+def test_two_stage_recommender_anti_regression_matrix() -> None:
+    kb = KnowledgeBase(REPO_ROOT / "knowledge")
+
+    # 1. Dark roast + 1:17/5p user pref MUST NOT recommend a 94°C light-roast 1:17 recipe!
+    dark_recs = kb.recommend_recipes(
+        roast_level="dark",
+        dripper="omni",
+        preferred_ratio=17.0,
+        preferred_pours=5,
+    )
+    assert len(dark_recs) >= 1
+    assert any(tok in dark_recs[0]["id"] for tok in ("dark", "mandheling", "osmotic"))
+
+    # 2. xPod dripper filter is a hard gate
+    xpod_recs = kb.recommend_recipes(
+        roast_level="light",
+        dripper="xpod",
+        preferred_ratio=17.0,
+        preferred_pours=5,
+    )
+    assert len(xpod_recs) >= 1
+    assert all(r["dripper"] == "xpod" for r in xpod_recs)
+
+    # 3. Iced flag is a hard gate (only iced recipes with ice_g)
+    iced_recs = kb.recommend_recipes(
+        roast_level="light",
+        varietal="Geisha",
+        dripper="omni",
+        iced=True,
+    )
+    assert len(iced_recs) >= 1
+    assert all("iced" in r["tags"] or "iced" in r["id"] for r in iced_recs)
+    assert all((r.get("ice_g") or 0) > 0 for r in iced_recs)
+
+    # 4. Decaf process ranks decaf baseline #1 even with 1:17/5p user pref
+    decaf_recs = kb.recommend_recipes(
+        process="Decaf",
+        roast_level="medium",
+        dripper="omni",
+        preferred_ratio=17.0,
+        preferred_pours=5,
+    )
+    assert len(decaf_recs) >= 1
+    assert "decaf" in decaf_recs[0]["id"]
+
+    # 5. 'El Salvador' must NOT falsely match 'caramel' via 2-letter 'el' substring!
+    salv_recs = kb.recommend_recipes(origin="El Salvador", dripper="omni", limit=10)
+    for rec in salv_recs:
+        assert not any(reason.startswith("origin:el") for reason in rec["reasons"])
+
+
+def test_community_converter_rejects_missing_fields_over9_and_non_studio() -> None:
+    import pytest
+
+    from xbloom_barista.domain.errors import ErrorCode, XBarError
+    from xbloom_barista.services.community_service import convert_community_detail_to_recipe
+
+    valid_pour = {"name": "P1", "volume_ml": 50, "temperature_c": 92, "pattern": 2, "pause_s": 20}
+    base = {
+        "id": 9999,
+        "name": "Test Hub",
+        "cup_type": 2,
+        "dose_g": 15,
+        "water_ratio": 16.0,
+        "grinder_size": 55,
+        "rpm": 90,
+        "pours": [dict(valid_pour, volume_ml=80) for _ in range(3)],
+    }
+
+    # Missing/zero volume must be rejected (never silently turned into 40 mL)
+    bad_vol = {**base, "pours": [{**valid_pour, "volume_ml": 0}]}
+    with pytest.raises(XBarError) as e_vol:
+        convert_community_detail_to_recipe(bad_vol)
+    assert e_vol.value.code == ErrorCode.E_SCHEMA
+
+    # Missing/zero temperature must be rejected (never silently turned into RT)
+    bad_temp = {**base, "pours": [{**valid_pour, "temperature_c": 0.0}]}
+    with pytest.raises(XBarError) as e_temp:
+        convert_community_detail_to_recipe(bad_temp)
+    assert e_temp.value.code == ErrorCode.E_SCHEMA
+
+    # >9 pours must be rejected (never silently truncated)
+    bad_pours = {**base, "pours": [dict(valid_pour, volume_ml=20) for _ in range(10)]}
+    with pytest.raises(XBarError) as e_pours:
+        convert_community_detail_to_recipe(bad_pours)
+    assert e_pours.value.code == ErrorCode.E_HARDWARE_RANGE
+
+    # Non-Studio machine must be rejected
+    bad_machine = {**base, "machine": "xBloom Original"}
+    with pytest.raises(XBarError) as e_mach:
+        convert_community_detail_to_recipe(bad_machine)
+    assert e_mach.value.code == ErrorCode.E_HARDWARE_RANGE
+
+    # Temp 96 with auto_normalize=False must be rejected with E_TEMP_DOMAIN
+    bad_t96 = {**base, "pours": [{**valid_pour, "volume_ml": 240, "temperature_c": 96}]}
+    with pytest.raises(XBarError) as e_t96:
+        convert_community_detail_to_recipe(bad_t96, auto_normalize=False)
+    assert e_t96.value.code == ErrorCode.E_TEMP_DOMAIN

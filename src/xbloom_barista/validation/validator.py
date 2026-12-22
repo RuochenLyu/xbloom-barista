@@ -1,11 +1,13 @@
-"""4-layer deterministic offline validator + explicit normalizer for xBloom Studio recipes.
+"""4-layer deterministic offline validator + exact bounded normalizer for xBloom Studio recipes.
 
 Layers:
   L1_SCHEMA   : Strict YAML (duplicate-key check) + Pydantic v2 schema validation
   L2_RECIPE   : Dripper dose range, pour count recommendations, bypass guard, ratio/water consistency
   L3_HARDWARE : Tank 500 mL hard cap, discrete temperature domain, flow/pause/grind/RPM bounds
   L4_WIRE     : Encode via xbloom_adapter -> independently decode via inspector -> verify
-                exact field round-trip AND exact firmware float32 grind-size commit gate.
+                exact field-by-field round-trip (pours, temp, pattern, flow, pause, agitation,
+                non-first-pour RPM==0, 8102 dose, 8104 cup weights, 8001/8004 opcode, ratio_byte)
+                AND exact firmware float32 grind-size commit gate.
 
 ``validate_recipe`` NEVER mutates the input recipe. Use ``normalize_recipe`` explicitly
 to compute an adjusted candidate recipe with a human-readable diff.
@@ -16,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import struct
 from typing import Any
 
 import yaml
@@ -29,6 +32,7 @@ from ..domain.models import (
     CompiledRecipe,
     FrameSpec,
     Recipe,
+    SlotName,
     ValidationIssue,
     ValidationReport,
 )
@@ -91,6 +95,236 @@ def canonical_recipe_hash(recipe: Recipe) -> str:
     return "sha256:" + hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
+def struct_unpack_3_u32(payload: bytes) -> tuple[int, int, int]:
+    if len(payload) != 12:
+        raise ValueError(f"Expected 12-byte 8102 payload, got {len(payload)} bytes.")
+    return struct.unpack("<III", payload)
+
+
+def verify_decoded_blob_matches_recipe(
+    recipe: Recipe,
+    decoded: dict[str, Any],
+    *,
+    expected_ratio_byte: int | None = None,
+) -> list[ValidationIssue]:
+    """Independently cross-check EVERY decoded recipe blob field against the domain Recipe."""
+    issues: list[ValidationIssue] = []
+
+    ratio_byte = int(decoded["ratio_byte"])
+    wire_total_ml = int(decoded["wire_total_ml"])
+    expected_gate_ml = inspector.firmware_gate_target_ml(ratio_byte, recipe.dose_g)
+
+    declared_ratio_byte = (
+        expected_ratio_byte if expected_ratio_byte is not None else round(recipe.ratio * 10)
+    )
+    if ratio_byte != declared_ratio_byte:
+        issues.append(
+            ValidationIssue(
+                severity="error",
+                layer="L4_WIRE",
+                code=ErrorCode.E_WIRE_ROUNDTRIP.value,
+                path="ratio",
+                message=(
+                    f"Encoded ratio_byte={ratio_byte} (1:{ratio_byte / 10:.1f}) does not match "
+                    f"declared ratio {recipe.ratio} (expected ratio_byte={declared_ratio_byte})."
+                ),
+                expected=declared_ratio_byte,
+                actual=ratio_byte,
+                hint="Run `xbar recipe normalize` to align ratio and pour volumes explicitly.",
+            )
+        )
+
+    if wire_total_ml != expected_gate_ml:
+        issues.append(
+            ValidationIssue(
+                severity="error",
+                layer="L4_WIRE",
+                code=ErrorCode.E_GRIND_COMMIT_GATE.value,
+                path="pours",
+                message=(
+                    f"Encoded wire blob failed independent float32 commit gate: "
+                    f"trunc(f32({ratio_byte}/10)*{recipe.dose_g})={expected_gate_ml} != wire_total={wire_total_ml}."
+                ),
+                expected=expected_gate_ml,
+                actual=wire_total_ml,
+            )
+        )
+
+    wire_pours = decoded["pours"]
+    if len(wire_pours) != len(recipe.pours):
+        issues.append(
+            ValidationIssue(
+                severity="error",
+                layer="L4_WIRE",
+                code=ErrorCode.E_WIRE_ROUNDTRIP.value,
+                path="pours",
+                message=f"Encoded pour count {len(wire_pours)} != recipe pour count {len(recipe.pours)}.",
+            )
+        )
+    else:
+        expected_rpm_first = int(recipe.grinder.rpm or 0) if recipe.grinder.enabled else 0
+        for idx, (orig, dec) in enumerate(zip(recipe.pours, wire_pours, strict=True)):
+            if dec["volume_ml"] != orig.volume_ml:
+                issues.append(
+                    ValidationIssue(
+                        severity="error",
+                        layer="L4_WIRE",
+                        code=ErrorCode.E_WIRE_ROUNDTRIP.value,
+                        path=f"pours[{idx}].volume_ml",
+                        message=f"Upstream encoder silently changed pour #{idx + 1} from {orig.volume_ml} mL to {dec['volume_ml']} mL.",
+                        expected=orig.volume_ml,
+                        actual=dec["volume_ml"],
+                        hint="Run `xbar recipe normalize` to align pour volumes explicitly.",
+                    )
+                )
+            if dec["temp_wire"] != orig.wire_temperature:
+                issues.append(
+                    ValidationIssue(
+                        severity="error",
+                        layer="L4_WIRE",
+                        code=ErrorCode.E_WIRE_ROUNDTRIP.value,
+                        path=f"pours[{idx}].temperature",
+                        message=f"Temperature wire mismatch on pour #{idx + 1}.",
+                        expected=orig.wire_temperature,
+                        actual=dec["temp_wire"],
+                    )
+                )
+            if dec["pattern"] != orig.pattern:
+                issues.append(
+                    ValidationIssue(
+                        severity="error",
+                        layer="L4_WIRE",
+                        code=ErrorCode.E_WIRE_ROUNDTRIP.value,
+                        path=f"pours[{idx}].pattern",
+                        message=f"Pattern wire mismatch on pour #{idx + 1}: expected {orig.pattern}, got {dec['pattern']}.",
+                        expected=orig.pattern,
+                        actual=dec["pattern"],
+                    )
+                )
+            if dec["pause_s"] != orig.pause_s:
+                issues.append(
+                    ValidationIssue(
+                        severity="error",
+                        layer="L4_WIRE",
+                        code=ErrorCode.E_WIRE_ROUNDTRIP.value,
+                        path=f"pours[{idx}].pause_s",
+                        message=f"Pause mismatch on pour #{idx + 1}.",
+                        expected=orig.pause_s,
+                        actual=dec["pause_s"],
+                    )
+                )
+            if dec["flow_ml_s"] != orig.flow_ml_s:
+                issues.append(
+                    ValidationIssue(
+                        severity="error",
+                        layer="L4_WIRE",
+                        code=ErrorCode.E_WIRE_ROUNDTRIP.value,
+                        path=f"pours[{idx}].flow_ml_s",
+                        message=f"Flow rate mismatch on pour #{idx + 1}.",
+                        expected=orig.flow_ml_s,
+                        actual=dec["flow_ml_s"],
+                    )
+                )
+            if dec["agitate_before"] != orig.agitate_before:
+                issues.append(
+                    ValidationIssue(
+                        severity="error",
+                        layer="L4_WIRE",
+                        code=ErrorCode.E_WIRE_ROUNDTRIP.value,
+                        path=f"pours[{idx}].agitate_before",
+                        message=f"agitate_before wire flag mismatch on pour #{idx + 1}.",
+                        expected=orig.agitate_before,
+                        actual=dec["agitate_before"],
+                    )
+                )
+            if dec["agitate_after"] != orig.agitate_after:
+                issues.append(
+                    ValidationIssue(
+                        severity="error",
+                        layer="L4_WIRE",
+                        code=ErrorCode.E_WIRE_ROUNDTRIP.value,
+                        path=f"pours[{idx}].agitate_after",
+                        message=f"agitate_after wire flag mismatch on pour #{idx + 1}.",
+                        expected=orig.agitate_after,
+                        actual=dec["agitate_after"],
+                    )
+                )
+            expected_pour_rpm = expected_rpm_first if idx == 0 else 0
+            if dec["rpm"] != expected_pour_rpm:
+                issues.append(
+                    ValidationIssue(
+                        severity="error",
+                        layer="L4_WIRE",
+                        code=ErrorCode.E_WIRE_ROUNDTRIP.value,
+                        path=f"pours[{idx}].rpm",
+                        message=f"Pour #{idx + 1} RPM byte mismatch: expected {expected_pour_rpm}, got {dec['rpm']}.",
+                        expected=expected_pour_rpm,
+                        actual=dec["rpm"],
+                    )
+                )
+
+    expected_grind = int(recipe.grinder.size or 0) if recipe.grinder.enabled else 0
+    if decoded["grinder_byte"] != expected_grind:
+        issues.append(
+            ValidationIssue(
+                severity="error",
+                layer="L4_WIRE",
+                code=ErrorCode.E_WIRE_ROUNDTRIP.value,
+                path="grinder.size",
+                message=f"Grinder byte mismatch: expected {expected_grind}, got {decoded['grinder_byte']}.",
+            )
+        )
+
+    return issues
+
+
+def verify_slot_frame_matches_recipe(
+    raw_frame: bytes,
+    slot_name: SlotName,
+    recipe: Recipe,
+    *,
+    scale_on: bool,
+) -> dict[str, Any]:
+    """Independently verify a 11510 preset slot frame (header, CRC, slot idx, scale flag, embedded blob)."""
+    parsed = inspector.assert_safe_frames(
+        [raw_frame],
+        allowed_opcodes=frozenset({spec.CMD_SLOT_RECIPE_SEND}),
+        operation="preset_sync",
+    )[0]
+    decoded_slot = inspector.decode_slot_write_payload(parsed.payload)
+    expected_idx = spec.SLOT_INDEX[slot_name]
+    if decoded_slot["slot_index"] != expected_idx:
+        raise XBarError(
+            ErrorCode.E_WIRE_ROUNDTRIP,
+            f"Slot {slot_name} index mismatch: expected {expected_idx}, got {decoded_slot['slot_index']}.",
+            exit_code=ExitCode.VALIDATION_ERROR,
+        )
+    if decoded_slot["scale_on"] != scale_on:
+        raise XBarError(
+            ErrorCode.E_WIRE_ROUNDTRIP,
+            f"Slot {slot_name} scale flag mismatch: expected {scale_on}, got {decoded_slot['scale_on']}.",
+            exit_code=ExitCode.VALIDATION_ERROR,
+        )
+    expected_grinder_on = bool(recipe.grinder.enabled and recipe.grinder.size)
+    if decoded_slot["grinder_on"] != expected_grinder_on:
+        raise XBarError(
+            ErrorCode.E_WIRE_ROUNDTRIP,
+            f"Slot {slot_name} grinder flag mismatch: expected {expected_grinder_on}, got {decoded_slot['grinder_on']} (flags=0x{decoded_slot['flags']:02x}).",
+            exit_code=ExitCode.VALIDATION_ERROR,
+        )
+    blob_issues = verify_decoded_blob_matches_recipe(recipe, decoded_slot["recipe"])
+    if blob_issues:
+        first = blob_issues[0]
+        raise XBarError(
+            ErrorCode.E_WIRE_ROUNDTRIP,
+            f"Slot {slot_name} embedded recipe blob mismatch: {first.message}",
+            exit_code=ExitCode.VALIDATION_ERROR,
+            path=first.path,
+            details={"errors": [e.model_dump() for e in blob_issues]},
+        )
+    return decoded_slot
+
+
 def validate_recipe_dict(
     raw: dict[str, Any],
     *,
@@ -107,11 +341,12 @@ def validate_recipe_dict(
         for err in exc.errors():
             loc = ".".join(str(x) for x in err.get("loc", ()))
             msg = err.get("msg", "Invalid value")
-            code = (
-                ErrorCode.E_TEMP_DOMAIN.value
-                if "temperature" in loc.lower()
-                else ErrorCode.E_SCHEMA.value
-            )
+            if "temperature" in loc.lower():
+                code = ErrorCode.E_TEMP_DOMAIN.value
+            elif loc.lower() == "bypass_ml":
+                code = ErrorCode.E_BYPASS_UNSUPPORTED.value
+            else:
+                code = ErrorCode.E_SCHEMA.value
             errors.append(
                 ValidationIssue(
                     severity="error",
@@ -163,7 +398,7 @@ def validate_recipe(
                 layer="L2_RECIPE",
                 code=ErrorCode.E_BYPASS_UNSUPPORTED.value,
                 path="bypass_ml",
-                message="bypass_ml > 0 is disabled in v0.1 because 8102 bypass encoding is unverified.",
+                message="bypass_ml > 0 is disabled because 8102 bypass encoding is unverified.",
                 expected=0,
                 actual=recipe.bypass_ml,
                 hint="Set bypass_ml to 0 or add bypass water manually after brewing.",
@@ -215,9 +450,7 @@ def validate_recipe(
             )
 
     # --- L3: Hardware water capacity ---
-    water_limit = (
-        spec.WATER_PLUMBED_MAX_ML if water_source == "plumbed" else spec.WATER_TANK_HARD_MAX_ML
-    )
+    water_limit = spec.effective_water_limit_ml(water_source)
     if recipe.planned_water_ml > water_limit:
         errors.append(
             ValidationIssue(
@@ -261,7 +494,7 @@ def validate_recipe(
             )
         )
 
-    # --- L4: Independent Wire Round-Trip Check ---
+    # --- L4: Independent Full-Field Wire Round-Trip Check ---
     commit_gate_passed = False
     ratio_byte: int | None = None
     wire_total_ml: int | None = None
@@ -269,7 +502,7 @@ def validate_recipe(
 
     if not errors:
         try:
-            frames, _, blob = xbloom_adapter.build_load_only_frames(recipe)
+            frames, recipe_cmd, blob = xbloom_adapter.build_load_only_frames(recipe)
             parsed_frames = inspector.assert_safe_frames(
                 frames,
                 allowed_opcodes=spec.ALLOWED_LOAD_OPCODES,
@@ -280,6 +513,21 @@ def validate_recipe(
             wire_total_ml = int(decoded["wire_total_ml"])
             expected_gate_ml = inspector.firmware_gate_target_ml(ratio_byte, recipe.dose_g)
             commit_gate_passed = wire_total_ml == expected_gate_ml
+
+            # Cross-check recipe command opcode matches grinder.enabled
+            expected_cmd = (
+                spec.CMD_RECIPE_GRIND if recipe.grinder.enabled else spec.CMD_RECIPE_NO_GRIND
+            )
+            if recipe_cmd != expected_cmd:
+                errors.append(
+                    ValidationIssue(
+                        severity="error",
+                        layer="L4_WIRE",
+                        code=ErrorCode.E_WIRE_ROUNDTRIP.value,
+                        path="grinder.enabled",
+                        message=f"Recipe opcode mismatch: expected {expected_cmd}, got {recipe_cmd}.",
+                    )
+                )
 
             # Cross-check 8102 dose matches recipe.dose_g
             dose_frame = next(f for f in parsed_frames if f.opcode == spec.CMD_BYPASS_DOSE)
@@ -295,120 +543,32 @@ def validate_recipe(
                     )
                 )
 
-            if not commit_gate_passed:
+            # Cross-check 8104 cup weight range matches dripper spec
+            cup_frame = next(f for f in parsed_frames if f.opcode == spec.CMD_SET_CUP)
+            wire_max_g, wire_min_g = inspector.decode_cup_range_payload(cup_frame.payload)
+            if not (
+                math.isclose(wire_max_g, dripper_spec.cup_weight_max_g, rel_tol=1e-4)
+                and math.isclose(wire_min_g, dripper_spec.cup_weight_min_g, rel_tol=1e-4)
+            ):
                 errors.append(
                     ValidationIssue(
                         severity="error",
                         layer="L4_WIRE",
-                        code=ErrorCode.E_GRIND_COMMIT_GATE.value,
-                        path="pours",
+                        code=ErrorCode.E_WIRE_ROUNDTRIP.value,
+                        path="dripper",
                         message=(
-                            f"Encoded wire blob failed independent float32 commit gate: "
-                            f"trunc(f32({ratio_byte}/10)*{recipe.dose_g})={expected_gate_ml} != wire_total={wire_total_ml}."
+                            f"8104 cup range mismatch: expected ({dripper_spec.cup_weight_max_g}, "
+                            f"{dripper_spec.cup_weight_min_g}), got ({wire_max_g}, {wire_min_g})."
                         ),
-                        expected=expected_gate_ml,
-                        actual=wire_total_ml,
                     )
                 )
 
-            # Verify no silent pour mutation by upstream encoder
-            wire_pours = decoded["pours"]
-            if len(wire_pours) != len(recipe.pours):
-                errors.append(
-                    ValidationIssue(
-                        severity="error",
-                        layer="L4_WIRE",
-                        code=ErrorCode.E_WIRE_ROUNDTRIP.value,
-                        path="pours",
-                        message=f"Encoded pour count {len(wire_pours)} != recipe pour count {len(recipe.pours)}.",
-                    )
+            # Full field-by-field blob round-trip verification
+            errors.extend(
+                verify_decoded_blob_matches_recipe(
+                    recipe, decoded, expected_ratio_byte=declared_ratio_byte
                 )
-            else:
-                for idx, (orig, dec) in enumerate(zip(recipe.pours, wire_pours, strict=True)):
-                    if dec["volume_ml"] != orig.volume_ml:
-                        errors.append(
-                            ValidationIssue(
-                                severity="error",
-                                layer="L4_WIRE",
-                                code=ErrorCode.E_WIRE_ROUNDTRIP.value,
-                                path=f"pours[{idx}].volume_ml",
-                                message=f"Upstream encoder silently changed pour #{idx + 1} from {orig.volume_ml} mL to {dec['volume_ml']} mL.",
-                                expected=orig.volume_ml,
-                                actual=dec["volume_ml"],
-                                hint="Run `xbar recipe normalize` to align pour volumes explicitly.",
-                            )
-                        )
-                    if dec["temp_wire"] != orig.wire_temperature:
-                        errors.append(
-                            ValidationIssue(
-                                severity="error",
-                                layer="L4_WIRE",
-                                code=ErrorCode.E_WIRE_ROUNDTRIP.value,
-                                path=f"pours[{idx}].temperature",
-                                message=f"Temperature wire mismatch on pour #{idx + 1}.",
-                                expected=orig.wire_temperature,
-                                actual=dec["temp_wire"],
-                            )
-                        )
-                    if dec["pattern"] != orig.pattern:
-                        errors.append(
-                            ValidationIssue(
-                                severity="error",
-                                layer="L4_WIRE",
-                                code=ErrorCode.E_WIRE_ROUNDTRIP.value,
-                                path=f"pours[{idx}].pattern",
-                                message=f"Pattern wire mismatch on pour #{idx + 1}: expected {orig.pattern}, got {dec['pattern']}.",
-                                expected=orig.pattern,
-                                actual=dec["pattern"],
-                            )
-                        )
-                    if dec["pause_s"] != orig.pause_s:
-                        errors.append(
-                            ValidationIssue(
-                                severity="error",
-                                layer="L4_WIRE",
-                                code=ErrorCode.E_WIRE_ROUNDTRIP.value,
-                                path=f"pours[{idx}].pause_s",
-                                message=f"Pause mismatch on pour #{idx + 1}.",
-                                expected=orig.pause_s,
-                                actual=dec["pause_s"],
-                            )
-                        )
-                    if dec["flow_ml_s"] != orig.flow_ml_s:
-                        errors.append(
-                            ValidationIssue(
-                                severity="error",
-                                layer="L4_WIRE",
-                                code=ErrorCode.E_WIRE_ROUNDTRIP.value,
-                                path=f"pours[{idx}].flow_ml_s",
-                                message=f"Flow rate mismatch on pour #{idx + 1}.",
-                                expected=orig.flow_ml_s,
-                                actual=dec["flow_ml_s"],
-                            )
-                        )
-
-            expected_grind = int(recipe.grinder.size or 0) if recipe.grinder.enabled else 0
-            expected_rpm = int(recipe.grinder.rpm or 0) if recipe.grinder.enabled else 0
-            if decoded["grinder_byte"] != expected_grind:
-                errors.append(
-                    ValidationIssue(
-                        severity="error",
-                        layer="L4_WIRE",
-                        code=ErrorCode.E_WIRE_ROUNDTRIP.value,
-                        path="grinder.size",
-                        message=f"Grinder byte mismatch: expected {expected_grind}, got {decoded['grinder_byte']}.",
-                    )
-                )
-            if decoded["rpm_first_pour"] != expected_rpm:
-                errors.append(
-                    ValidationIssue(
-                        severity="error",
-                        layer="L4_WIRE",
-                        code=ErrorCode.E_WIRE_ROUNDTRIP.value,
-                        path="grinder.rpm",
-                        message=f"First-pour RPM byte mismatch: expected {expected_rpm}, got {decoded['rpm_first_pour']}.",
-                    )
-                )
+            )
         except XBarError as exc:
             errors.append(
                 ValidationIssue(
@@ -440,20 +600,12 @@ def validate_recipe(
     )
 
 
-def struct_unpack_3_u32(payload: bytes) -> tuple[int, int, int]:
-    import struct
-
-    if len(payload) != 12:
-        raise ValueError(f"Expected 12-byte 8102 payload, got {len(payload)} bytes.")
-    return struct.unpack("<III", payload)
-
-
 def compile_recipe(
     recipe: Recipe,
     *,
     water_source: WaterSource = "tank",
 ) -> tuple[CompiledRecipe, CommandPlan]:
-    """Validate and compile a Recipe into a Verified CompiledRecipe + arm-only CommandPlan."""
+    """Validate and compile a Recipe into a Verified CompiledRecipe + immutable arm-only CommandPlan."""
     report = validate_recipe(recipe, water_source=water_source)
     if not report.ok:
         first = report.errors[0]
@@ -554,6 +706,68 @@ def _is_unambiguous_gate(ratio_byte: int, dose_g: int) -> tuple[bool, int]:
     return (target == int(prod + 0.5)), target
 
 
+def allocate_pour_volumes(
+    weights: list[int | float],
+    target_ml: int,
+    *,
+    min_ml: int = spec.POUR_VOLUME_MIN_ML,
+    max_ml: int = spec.POUR_VOLUME_MAX_ML,
+) -> list[int]:
+    """Exact bounded proportional allocation (water-filling + largest remainder).
+
+    Guarantees an exact solution whenever ``len(weights) * min_ml <= target_ml <= len(weights) * max_ml``.
+    """
+    n = len(weights)
+    if n == 0:
+        raise ValueError("Cannot allocate volumes across 0 pours.")
+    if target_ml < n * min_ml or target_ml > n * max_ml:
+        raise XBarError(
+            ErrorCode.E_GRIND_COMMIT_GATE,
+            f"Cannot allocate {target_ml} mL across {n} pours within [{min_ml}, {max_ml}] mL per pour.",
+            exit_code=ExitCode.VALIDATION_ERROR,
+            hint="Increase pour count or reduce total water volume.",
+        )
+
+    pos_weights = [max(float(w), 1e-6) for w in weights]
+    fixed: dict[int, int] = {}
+    remaining_target = target_ml
+
+    # Iteratively lock any pours that hit min_ml or max_ml bounds
+    while True:
+        active = [i for i in range(n) if i not in fixed]
+        if not active:
+            break
+        w_sum = sum(pos_weights[i] for i in active)
+        exact = {i: remaining_target * pos_weights[i] / w_sum for i in active}
+        newly_fixed = False
+        for i in active:
+            if exact[i] >= max_ml:
+                fixed[i] = max_ml
+                remaining_target -= max_ml
+                newly_fixed = True
+            elif exact[i] <= min_ml:
+                fixed[i] = min_ml
+                remaining_target -= min_ml
+                newly_fixed = True
+        if not newly_fixed:
+            floored = {i: math.floor(exact[i]) for i in active}
+            deficit = remaining_target - sum(floored.values())
+            order = sorted(
+                active,
+                key=lambda idx: (exact[idx] - floored[idx], pos_weights[idx]),
+                reverse=True,
+            )
+            for idx in order[:deficit]:
+                floored[idx] += 1
+            for i in active:
+                fixed[i] = floored[i]
+            break
+
+    result = [fixed[i] for i in range(n)]
+    assert sum(result) == target_ml
+    return result
+
+
 def normalize_recipe(
     recipe: Recipe,
     *,
@@ -563,20 +777,16 @@ def normalize_recipe(
 
     Picks an unambiguous float32 ratio_byte (where floor == round-half-up so the
     upstream encoder never mutates volumes silently) and redistributes water via
-    largest-remainder allocation without mutating the original Recipe object.
+    exact bounded largest-remainder allocation without mutating the original Recipe object.
     """
     adjustments: list[str] = []
     data = recipe.model_dump()
     dose = recipe.dose_g
 
-    water_limit = (
-        spec.WATER_PLUMBED_MAX_ML if water_source == "plumbed" else spec.WATER_TANK_HARD_MAX_ML
-    )
+    water_limit = spec.effective_water_limit_ml(water_source)
     raw_total = sum(p.volume_ml for p in recipe.pours)
     desired_total = min(max(len(recipe.pours), round(dose * recipe.ratio)), water_limit)
 
-    # Search ratio_bytes in [50..250] whose float32 product is unambiguous AND
-    # matches round(target/dose * 10) so xbloom-py never alters a single mL.
     candidates: list[tuple[int, int, int, int, int]] = []
     for rb in range(int(spec.RATIO_MIN * 10), int(spec.RATIO_MAX * 10) + 1):
         unambiguous, target = _is_unambiguous_gate(rb, dose)
@@ -584,7 +794,6 @@ def normalize_recipe(
             continue
         if target > len(recipe.pours) * spec.POUR_VOLUME_MAX_ML:
             continue
-        # Ensure xbloom-py's r0 lookup resolves to this exact rb without shifting target
         r0 = round((target / dose) * 10)
         if r0 != rb:
             continue
@@ -607,39 +816,10 @@ def normalize_recipe(
         adjustments.append(f"ratio: {recipe.ratio} -> {new_ratio} (ratio_byte={best_ratio_byte})")
         data["ratio"] = new_ratio
 
-    # Distribute target_ml across pours via largest-remainder method
     orig_vols = [p.volume_ml for p in recipe.pours]
     if sum(orig_vols) != target_ml:
-        scale = target_ml / sum(orig_vols)
-        exact = [v * scale for v in orig_vols]
-        floored = [
-            max(spec.POUR_VOLUME_MIN_ML, min(spec.POUR_VOLUME_MAX_ML, math.floor(x))) for x in exact
-        ]
-        diff = target_ml - sum(floored)
-        remainders = sorted(
-            range(len(exact)),
-            key=lambda i: (exact[i] - math.floor(exact[i]), orig_vols[i]),
-            reverse=True,
-        )
-        idx = 0
-        while diff != 0 and idx < len(remainders) * 4:
-            i = remainders[idx % len(remainders)]
-            if diff > 0 and floored[i] < spec.POUR_VOLUME_MAX_ML:
-                floored[i] += 1
-                diff -= 1
-            elif diff < 0 and floored[i] > spec.POUR_VOLUME_MIN_ML:
-                floored[i] -= 1
-                diff += 1
-            idx += 1
-
-        if sum(floored) != target_ml:
-            raise XBarError(
-                ErrorCode.E_GRIND_COMMIT_GATE,
-                f"Unable to allocate {target_ml} mL across {len(orig_vols)} pours within 1..240 mL per pour.",
-                exit_code=ExitCode.VALIDATION_ERROR,
-            )
-
-        for i, (old_v, new_v) in enumerate(zip(orig_vols, floored, strict=True)):
+        allocated = allocate_pour_volumes(orig_vols, target_ml)
+        for i, (old_v, new_v) in enumerate(zip(orig_vols, allocated, strict=True)):
             if old_v != new_v:
                 data["pours"][i]["volume_ml"] = new_v
                 adjustments.append(f"pours[{i}].volume_ml: {old_v} -> {new_v} mL")

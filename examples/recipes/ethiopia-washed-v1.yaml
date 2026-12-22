@@ -1,0 +1,51 @@
+schema_version: 1
+id: ethiopia-washed-v1
+name: 埃塞水洗 · 明亮花香 v1
+bean_id: bean_example_ethiopia_washed
+device: xbloom-studio
+dripper: omni
+dose_g: 15
+ratio: 16.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 55
+  rpm: 100
+pours:
+  - label: bloom
+    volume_ml: 45
+    temperature: 93
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 35
+    agitate_before: false
+    agitate_after: false
+  - label: main-1
+    volume_ml: 65
+    temperature: 93
+    flow_ml_s: 3.2
+    pattern: spiral
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: main-2
+    volume_ml: 70
+    temperature: 92
+    flow_ml_s: 3.2
+    pattern: circular
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: finish
+    volume_ml: 60
+    temperature: 91
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+provenance:
+  source: agent
+  archetype: archetype-washed-light-bright
+  target_profile: "Jasmine florals, juicy white peach, clean finish"
+  rationale: "12 days off roast washed Ethiopian light roast; 15g/240mL (ratio_byte=160) passes float32 commit gate cleanly."

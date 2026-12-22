@@ -1,0 +1,72 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "xbloom-barista"
+version = "0.1.0"
+description = "AI-assisted pour-over recipe designer, hardware validator, local BLE controller, knowledge base, and Agent Skill for xBloom Studio."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.12"
+keywords = ["xbloom", "xbloom-studio", "coffee", "pour-over", "ble", "cli", "mcp", "agent-skill"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+]
+dependencies = [
+    "xbloom-py==0.8.0",
+    "pydantic>=2.7",
+    "pyyaml>=6.0",
+    "typer>=0.12",
+    "rich>=13.7",
+]
+
+[project.optional-dependencies]
+ble = [
+    "bleak>=0.22",
+    "bleak-retry-connector>=3.5",
+]
+community = [
+    "aiohttp>=3.9",
+]
+mcp = [
+    "mcp>=1.0",
+]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.23",
+    "hypothesis>=6.100",
+    "ruff>=0.6",
+]
+all = [
+    "xbloom-barista[ble,community,mcp,dev]",
+]
+
+[project.scripts]
+xbar = "xbloom_barista.cli.main:app"
+xbar-mcp = "xbloom_barista.mcp.server:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/xbloom_barista"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "hardware: tests requiring a real xBloom Studio over Bluetooth LE (never run by default)",
+]
+addopts = "-m 'not hardware'"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["B008", "E501"]

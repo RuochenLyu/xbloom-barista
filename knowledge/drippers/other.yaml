@@ -1,0 +1,14 @@
+name: Third-Party Dripper (V60 / Origami / Kalita)
+dripper_id: other
+api_cup_type: 3
+dose_g_range: [5, 25]
+recommended_dose_g: [15, 20]
+cup_weight_range_g: [80.0, 200.0]
+geometry: conical_or_flat_third_party
+description: >-
+  Third-party drippers such as Hario V60, Origami, or Kalita Wave placed on the
+  xBloom Studio universal dripper dock.
+tuning_notes:
+  - "Conical drippers (V60 / Origami with cone filter) drain faster than Omni; start 2–4 steps finer (e.g. 48–54 for light washed)."
+  - "Spiral pattern works well for main pours on V60; finish with center pour to avoid washing high-and-dry grounds down the wall."
+  - "Keep total water <= 500 mL in tank mode."

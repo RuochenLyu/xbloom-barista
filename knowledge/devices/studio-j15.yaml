@@ -1,0 +1,48 @@
+# xBloom Studio (J15) Device Profile
+name: xBloom Studio (J15)
+device_id: xbloom-studio
+baseline_firmware: V12.0D.500
+source_type: reverse_engineered_and_observed
+confidence: high
+description: Hardware bounds and BLE transport facts for xBloom Studio J15.
+
+ble:
+  service_uuid: "0000e0ff-3c17-d293-8e48-14fe2e4da212"
+  write_char_uuid: "0000ffe1-0000-1000-8000-00805f9b34fb"
+  notify_char_uuid: "0000ffe2-0000-1000-8000-00805f9b34fb"
+  write_without_response_required: true
+  single_central_only: true
+  handshake_opcode: 8100
+  handshake_payload: [185, 1]
+
+grinder:
+  burr: "48mm stainless steel conical with anti-static ionizer"
+  wire_range: [1, 80]
+  micron_approx_range: [180, 1050]
+  micron_per_step_approx: 18.5
+  rpm_range: [60, 120]
+  rpm_step: 10
+  machine_info_report_offset: 30
+
+brewer:
+  temperature_wire_domain: "RT (20) | 40..95 °C | BP (98); 96 and 97 invalid"
+  pour_count_range: [1, 9]
+  recommended_pour_count: [3, 5]
+  pour_volume_ml_range: [1, 240]
+  wire_chunk_max_ml: 127
+  flow_ml_s_range: [3.0, 3.5]
+  flow_step_ml_s: 0.1
+  pause_s_range: [0, 59]
+  patterns_wire:
+    center: 0
+    circular: 1
+    spiral: 2
+  patterns_cloud_api:
+    center: 1
+    spiral: 2
+    circular: 3
+
+water:
+  tank_hard_max_ml: 500
+  hot_water_density_93c_g_per_ml: 0.9634
+  builtin_scale_thermal_offset_g: [15, 19]

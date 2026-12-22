@@ -1,0 +1,402 @@
+"""Strict Pydantic v2 domain models for recipes, beans, brews, tastings, and presets."""
+
+from __future__ import annotations
+
+import math
+from datetime import date, datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from . import spec
+
+DripperName = Literal["xpod", "omni", "other", "tea"]
+PatternName = Literal["center", "circular", "spiral"]
+SlotName = Literal["A", "B", "C"]
+RoastLevel = Literal[
+    "ultra_light", "light", "light_medium", "medium", "medium_dark", "dark", "unknown"
+]
+
+
+def _reject_bool_or_nonfinite(value: Any, field_name: str) -> Any:
+    if isinstance(value, bool):
+        raise ValueError(f"'{field_name}' must not be a boolean.")
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError(f"'{field_name}' must be finite.")
+    return value
+
+
+class StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", validate_assignment=True)
+
+
+class GrinderConfig(StrictModel):
+    enabled: bool = True
+    size: int | None = Field(default=55, description="Wire grind size 1..80 when enabled")
+    rpm: int | None = Field(default=90, description="Grinder speed 60..120 in steps of 10")
+
+    @field_validator("size", "rpm", mode="before")
+    @classmethod
+    def _no_bool(cls, v: Any, info: Any) -> Any:
+        if v is None:
+            return None
+        return _reject_bool_or_nonfinite(v, info.field_name)
+
+    @model_validator(mode="after")
+    def _check_enabled_consistency(self) -> GrinderConfig:
+        if self.enabled:
+            if self.size is None:
+                raise ValueError("grinder.size is required when grinder.enabled is true.")
+            if not (spec.GRIND_MIN <= self.size <= spec.GRIND_MAX):
+                raise ValueError(
+                    f"grinder.size={self.size} out of range [{spec.GRIND_MIN}, {spec.GRIND_MAX}]."
+                )
+            if self.rpm is None:
+                raise ValueError("grinder.rpm is required when grinder.enabled is true.")
+            if not (spec.RPM_MIN <= self.rpm <= spec.RPM_MAX) or (
+                (self.rpm - spec.RPM_MIN) % spec.RPM_STEP != 0
+            ):
+                raise ValueError(f"grinder.rpm={self.rpm} must be 60..120 in steps of 10.")
+        else:
+            if self.size not in (None, 0):
+                raise ValueError("grinder.size must be null or 0 when grinder.enabled is false.")
+            if self.rpm not in (None, 0):
+                raise ValueError("grinder.rpm must be null or 0 when grinder.enabled is false.")
+        return self
+
+
+class PourStep(StrictModel):
+    volume_ml: int = Field(..., description="Logical pour volume in mL (1..240)")
+    temperature: int | Literal["RT", "BP"] = Field(
+        ..., description="Discrete wire temp: 'RT', integer 40..95 °C, or 'BP'"
+    )
+    flow_ml_s: float = Field(default=3.0, description="Flow rate 3.0..3.5 mL/s (step 0.1)")
+    pattern: PatternName = Field(default="spiral")
+    pause_s: int = Field(default=0, description="Post-pour dwell/pause in seconds (0..59)")
+    agitate_before: bool = False
+    agitate_after: bool = False
+    label: str | None = None
+
+    @field_validator("volume_ml", "pause_s", mode="before")
+    @classmethod
+    def _strict_int(cls, v: Any, info: Any) -> int:
+        _reject_bool_or_nonfinite(v, info.field_name)
+        if isinstance(v, float) and not v.is_integer():
+            raise ValueError(f"'{info.field_name}' must be an integer, got {v}.")
+        if not isinstance(v, (int, float)):
+            raise ValueError(f"'{info.field_name}' must be an integer.")
+        return int(v)
+
+    @field_validator("flow_ml_s", mode="before")
+    @classmethod
+    def _strict_flow(cls, v: Any) -> float:
+        _reject_bool_or_nonfinite(v, "flow_ml_s")
+        val = round(float(v), 2)
+        if val < spec.FLOW_MIN_ML_S or val > spec.FLOW_MAX_ML_S:
+            raise ValueError(
+                f"flow_ml_s={val} out of xBloom Studio range [{spec.FLOW_MIN_ML_S}, {spec.FLOW_MAX_ML_S}]."
+            )
+        tenths = round(val * 10)
+        if abs(val * 10 - tenths) > 1e-6:
+            raise ValueError(f"flow_ml_s={val} must use 0.1 mL/s steps (e.g. 3.0..3.5).")
+        return round(tenths / 10.0, 1)
+
+    @field_validator("temperature", mode="before")
+    @classmethod
+    def _strict_temp(cls, v: Any) -> int | Literal["RT", "BP"]:
+        _reject_bool_or_nonfinite(v, "temperature")
+        if isinstance(v, str):
+            upper = v.strip().upper()
+            if upper in ("RT", "BP"):
+                return upper  # type: ignore[return-value]
+            raise ValueError(
+                f"Invalid temperature string {v!r}. Use 'RT', 'BP', or integer 40..95."
+            )
+        if isinstance(v, float):
+            if not v.is_integer():
+                raise ValueError(f"Temperature must be an integer °C, got {v}.")
+            v = int(v)
+        if isinstance(v, int):
+            if v == spec.TEMP_RT_WIRE:
+                return "RT"
+            if v == spec.TEMP_BP_WIRE:
+                return "BP"
+            if spec.TEMP_MIN_C <= v <= spec.TEMP_MAX_C:
+                return v
+            raise ValueError(
+                f"Temperature {v} is invalid on xBloom Studio (allowed: 'RT'/20, 40..95, 'BP'/98; 96 and 97 are rejected)."
+            )
+        raise ValueError(f"Invalid temperature {v!r}.")
+
+    @field_validator("volume_ml")
+    @classmethod
+    def _check_volume(cls, v: int) -> int:
+        if not (spec.POUR_VOLUME_MIN_ML <= v <= spec.POUR_VOLUME_MAX_ML):
+            raise ValueError(
+                f"volume_ml={v} out of range [{spec.POUR_VOLUME_MIN_ML}, {spec.POUR_VOLUME_MAX_ML}]."
+            )
+        return v
+
+    @field_validator("pause_s")
+    @classmethod
+    def _check_pause(cls, v: int) -> int:
+        if not (spec.PAUSE_MIN_S <= v <= spec.PAUSE_MAX_S):
+            raise ValueError(f"pause_s={v} out of range [{spec.PAUSE_MIN_S}, {spec.PAUSE_MAX_S}].")
+        return v
+
+    @property
+    def wire_temperature(self) -> int:
+        return spec.temperature_to_wire(self.temperature)
+
+
+class RecipeProvenance(StrictModel):
+    source: Literal["agent", "human", "archetype", "community", "refinement"] = "agent"
+    archetype: str | None = None
+    community_id: str | None = None
+    rationale: str | None = None
+    target_profile: str | None = None
+
+
+class Recipe(StrictModel):
+    schema_version: Literal[1] = 1
+    id: str = Field(..., min_length=1)
+    name: str = Field(..., min_length=1)
+    parent_id: str | None = None
+    bean_id: str | None = None
+    device: Literal["xbloom-studio"] = "xbloom-studio"
+    dripper: DripperName = "omni"
+    dose_g: int = Field(..., description="Integer coffee dose in grams (matches 8102 wire frame)")
+    ratio: float = Field(..., description="Brew ratio denominator (e.g. 16.0 for 1:16)")
+    bypass_ml: int = Field(default=0, description="Bypass water in mL (must be 0 in v0.1)")
+    grinder: GrinderConfig = Field(default_factory=GrinderConfig)
+    pours: list[PourStep] = Field(
+        ..., min_length=spec.POUR_COUNT_MIN, max_length=spec.POUR_COUNT_MAX
+    )
+    provenance: RecipeProvenance | None = None
+    notes: str | None = None
+
+    @field_validator("dose_g", "bypass_ml", mode="before")
+    @classmethod
+    def _strict_int_fields(cls, v: Any, info: Any) -> int:
+        _reject_bool_or_nonfinite(v, info.field_name)
+        if isinstance(v, float):
+            if not v.is_integer():
+                raise ValueError(
+                    f"'{info.field_name}' must be an integer in v0.1 (wire 8102 uses integer grams), got {v}."
+                )
+            v = int(v)
+        if not isinstance(v, int):
+            raise ValueError(f"'{info.field_name}' must be an integer.")
+        return v
+
+    @field_validator("ratio", mode="before")
+    @classmethod
+    def _strict_ratio(cls, v: Any) -> float:
+        _reject_bool_or_nonfinite(v, "ratio")
+        val = round(float(v), 2)
+        if not (spec.RATIO_MIN <= val <= spec.RATIO_MAX):
+            raise ValueError(f"ratio={val} out of range [{spec.RATIO_MIN}, {spec.RATIO_MAX}].")
+        return val
+
+    @property
+    def total_pour_water_ml(self) -> int:
+        return sum(p.volume_ml for p in self.pours)
+
+    @property
+    def planned_water_ml(self) -> int:
+        return self.total_pour_water_ml + self.bypass_ml
+
+    @property
+    def estimated_brew_time_s(self) -> int:
+        pour_time = sum(p.volume_ml / p.flow_ml_s for p in self.pours)
+        pause_time = sum(p.pause_s for p in self.pours)
+        grind_time = 12 if self.grinder.enabled else 0
+        return round(grind_time + pour_time + pause_time + 20)
+
+
+# ---------------------------------------------------------------------------
+# Validation & Compilation Models
+# ---------------------------------------------------------------------------
+class ValidationIssue(StrictModel):
+    severity: Literal["error", "warning"]
+    layer: Literal["L1_SCHEMA", "L2_RECIPE", "L3_HARDWARE", "L4_WIRE", "L5_RUNTIME"]
+    code: str
+    message: str
+    path: str | None = None
+    hint: str | None = None
+    expected: Any = None
+    actual: Any = None
+
+
+class ValidationReport(StrictModel):
+    ok: bool
+    errors: list[ValidationIssue] = Field(default_factory=list)
+    warnings: list[ValidationIssue] = Field(default_factory=list)
+    commit_gate_passed: bool | None = None
+    ratio_byte: int | None = None
+    wire_total_ml: int | None = None
+    expected_gate_ml: int | None = None
+
+
+class FrameSpec(StrictModel):
+    index: int
+    opcode: int
+    name: str
+    frame_type: int
+    length: int
+    hex: str
+    summary: str
+
+
+class CompiledRecipe(StrictModel):
+    recipe_id: str
+    recipe_hash: str
+    codec_version: str = "xbloom-py==0.8.0"
+    dose_wire_g: int
+    grinder_enabled: bool
+    grind_wire_byte: int
+    rpm_wire_byte: int
+    ratio_byte: int
+    wire_total_ml: int
+    expected_gate_ml: int
+    commit_gate_passed: bool
+    recipe_cmd: int
+    recipe_blob_hex: str
+    wire_pours: list[dict[str, Any]]
+    validation: ValidationReport
+
+
+class CommandPlan(StrictModel):
+    operation: Literal["load", "preset_sync"]
+    plan_hash: str
+    recipe_ids: list[str]
+    frames: list[FrameSpec]
+    contains_start_opcode: bool
+    risk_level: Literal["low", "medium"] = "low"
+    notes: list[str] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# Preset 3-Slot Manifest (A / B / C)
+# ---------------------------------------------------------------------------
+class SlotEntry(StrictModel):
+    recipe_path: str
+    scale: bool = True
+
+
+class SlotManifest(StrictModel):
+    schema_version: Literal[1] = 1
+    slots: dict[SlotName, SlotEntry]
+
+    @model_validator(mode="after")
+    def _require_all_three_slots(self) -> SlotManifest:
+        missing = [s for s in spec.SLOT_NAMES if s not in self.slots]
+        if missing:
+            raise ValueError(
+                f"Preset manifest must specify all three slots A, B, and C to avoid xBloom Studio 'RETRY' state. Missing: {missing}"
+            )
+        return self
+
+
+# ---------------------------------------------------------------------------
+# Bean, Brew Journal, Tasting & Refinement Models
+# ---------------------------------------------------------------------------
+class Bean(StrictModel):
+    schema_version: Literal[1] = 1
+    id: str
+    name: str
+    roaster: str | None = None
+    origin: str | None = None
+    region: str | None = None
+    producer: str | None = None
+    varietal: str | None = None
+    process: str | None = None
+    altitude_m: str | None = None
+    roast_level: RoastLevel = "unknown"
+    roast_date: date | None = None
+    tasting_notes: list[str] = Field(default_factory=list)
+    confidence: dict[str, Literal["high", "medium", "low"]] = Field(default_factory=dict)
+    notes: str | None = None
+    created_at: datetime | None = None
+
+    def days_off_roast(self, on_date: date | None = None) -> int | None:
+        if self.roast_date is None:
+            return None
+        ref = on_date or date.today()
+        return (ref - self.roast_date).days
+
+
+class TastingBalance(StrictModel):
+    acidity: int = Field(default=0, ge=-2, le=2)
+    sweetness: int = Field(default=0, ge=-2, le=2)
+    bitterness: int = Field(default=0, ge=-2, le=2)
+    body: int = Field(default=0, ge=-2, le=2)
+
+
+class TastingFeedback(StrictModel):
+    overall: int | None = Field(default=None, ge=1, le=5)
+    balance: TastingBalance = Field(default_factory=TastingBalance)
+    defects: list[
+        Literal[
+            "sour",
+            "under_extracted",
+            "bitter",
+            "astringent",
+            "hollow",
+            "muddy",
+            "watery",
+            "too_strong",
+            "channeling",
+        ]
+    ] = Field(default_factory=list)
+    raw_feedback: str
+    recorded_at: datetime | None = None
+
+
+class BrewExecution(StrictModel):
+    transport: Literal["sim", "ble", "replay"]
+    simulated: bool
+    status: Literal["armed", "completed", "aborted", "unknown", "failed"]
+    firmware_version: str | None = None
+    device_serial: str | None = None
+    acknowledged_opcodes: list[int] = Field(default_factory=list)
+    readback_grind: int | None = None
+    planned_water_ml: int | None = None
+    reported_water_ml: float | None = None
+    raw_scale_g: float | None = None
+    external_scale_g: float | None = None
+    total_time_s: int | None = None
+    start_command_sent: bool = False
+
+
+class BrewRecord(StrictModel):
+    schema_version: Literal[1] = 1
+    id: str
+    created_at: datetime
+    bean_id: str | None = None
+    days_off_roast: int | None = None
+    recipe_id: str
+    recipe_hash: str
+    recipe_snapshot: dict[str, Any]
+    compiled_summary: dict[str, Any]
+    execution: BrewExecution
+    tasting: TastingFeedback | None = None
+
+
+class RefinementChange(StrictModel):
+    parameter: str
+    current: Any
+    proposed: Any
+    delta_desc: str
+    reason: str
+
+
+class RefinementSuggestion(StrictModel):
+    brew_id: str
+    base_recipe_id: str
+    diagnosis: str
+    confidence: Literal["high", "medium", "low"]
+    primary_change: RefinementChange
+    alternative_changes: list[RefinementChange] = Field(default_factory=list)
+    keep_unchanged: list[str] = Field(default_factory=list)
+    caution: str | None = None

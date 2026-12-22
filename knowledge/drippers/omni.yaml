@@ -1,0 +1,15 @@
+name: xBloom Omni Dripper 2
+dripper_id: omni
+api_cup_type: 2
+dose_g_range: [5, 18]
+recommended_dose_g: [15, 16]
+cup_weight_range_g: [90.0, 110.0]
+geometry: flat_bottom_fast_flow
+description: >-
+  Default flat-bottom dripper bundled with xBloom Studio. Produces balanced, sweet,
+  forgiving extractions with faster drawdown than traditional Melitta cones.
+tuning_notes:
+  - "Sweet spot for single cup: 15–16 g dose at 1:15 to 1:16 (225–256 mL)."
+  - "Typical washed light-roast grind starting zone: 52–58 (80–100 RPM)."
+  - "Natural / anaerobic beans benefit from slightly coarser grind (56–62) and calmer late pours."
+  - "Anti-static ionizer keeps retention low, so grind changes show up immediately on the next cup."

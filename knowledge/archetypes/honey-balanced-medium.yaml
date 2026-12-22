@@ -1,0 +1,50 @@
+schema_version: 1
+id: archetype-honey-balanced-medium
+name: 蜜处理/中浅烘 · 平衡甜感型 (Honey Balanced Medium)
+device: xbloom-studio
+dripper: omni
+dose_g: 16
+ratio: 15.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 58
+  rpm: 80
+pours:
+  - label: bloom
+    volume_ml: 45
+    temperature: 90
+    flow_ml_s: 3.0
+    pattern: spiral
+    pause_s: 35
+    agitate_before: false
+    agitate_after: false
+  - label: mid-1
+    volume_ml: 65
+    temperature: 90
+    flow_ml_s: 3.2
+    pattern: spiral
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: mid-2
+    volume_ml: 65
+    temperature: 89
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: finish
+    volume_ml: 65
+    temperature: 88
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+provenance:
+  source: archetype
+  target_profile: "Caramel/honey sweetness, silky medium body, mild stone-fruit acidity"
+  rationale: "16 g at 1:15 (240 mL) enhances body and sweetness; 88–90°C avoids roasty bite on medium-light beans."
+notes: "Starter for yellow/red/black honey Costa Rica, Colombia, or balanced medium-roast washed coffees."

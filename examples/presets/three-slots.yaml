@@ -1,0 +1,11 @@
+schema_version: 1
+slots:
+  A:
+    recipe_path: ../../knowledge/archetypes/washed-light-bright.yaml
+    scale: true
+  B:
+    recipe_path: ../../knowledge/archetypes/natural-fruity-sweet.yaml
+    scale: true
+  C:
+    recipe_path: ../../knowledge/archetypes/iced-pour-over.yaml
+    scale: true

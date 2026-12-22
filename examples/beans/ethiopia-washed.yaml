@@ -1,0 +1,21 @@
+schema_version: 1
+id: bean_example_ethiopia_washed
+name: Ethiopia Yirgacheffe Worka Sakaro
+roaster: Example Roastery
+origin: Ethiopia
+region: Yirgacheffe / Gedeb
+varietal: Heirloom (74110/74112)
+process: Washed
+altitude_m: "2050-2150"
+roast_level: light
+roast_date: "2026-12-10"
+tasting_notes:
+  - jasmine
+  - bergamot
+  - white peach
+confidence:
+  origin: high
+  process: high
+  roast_level: high
+  roast_date: high
+notes: Sample bean file for offline testing.

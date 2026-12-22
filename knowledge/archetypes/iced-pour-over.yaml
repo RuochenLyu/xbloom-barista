@@ -1,0 +1,42 @@
+schema_version: 1
+id: archetype-iced-pour-over
+name: 冰手冲 · 高香清爽型 (Iced Flash Brew Over 100g Ice)
+device: xbloom-studio
+dripper: omni
+dose_g: 15
+ratio: 10.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 48
+  rpm: 100
+pours:
+  - label: bloom
+    volume_ml: 40
+    temperature: 93
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 35
+    agitate_before: false
+    agitate_after: false
+  - label: concentrated-1
+    volume_ml: 55
+    temperature: 92
+    flow_ml_s: 3.0
+    pattern: spiral
+    pause_s: 20
+    agitate_before: false
+    agitate_after: false
+  - label: concentrated-2
+    volume_ml: 55
+    temperature: 91
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+provenance:
+  source: archetype
+  target_profile: "Crisp, aromatic flash-chilled iced pour-over with balanced ~1:16.7 total dilution after ice melt"
+  rationale: "Place 100 g solid ice in the server before brewing 150 mL hot concentrate; finer grind (48) and 20 s inter-pour pause keep extraction yield up with less brewing water."
+notes: "Requires ~100 g ice pre-loaded in the carafe (total liquid ~250 mL)."

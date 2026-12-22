@@ -1,0 +1,11 @@
+name: Official xPod
+dripper_id: xpod
+api_cup_type: 1
+dose_g_range: [15, 15]
+recommended_dose_g: [15, 15]
+cup_weight_range_g: [80.0, 200.0]
+geometry: official_pod_dripper
+description: Pre-portioned 15 g compostable xBloom xPod.
+tuning_notes:
+  - "Dose is fixed at 15 g."
+  - "Prefer moderate flow (3.0–3.2 mL/s) to avoid overflow on fine grinds."

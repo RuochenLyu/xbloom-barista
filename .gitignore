@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+dist/
+build/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# OS & Editors
+.DS_Store
+.vscode/
+.idea/
+
+# Local machine state & personal journal data (should live outside repo in XBAR_HOME)
+.xbar/
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+local_traces/
+*.local.yaml
+*.local.toml

@@ -1,0 +1,42 @@
+schema_version: 1
+id: archetype-dark-low-bitterness
+name: 中深/深烘 · 醇厚低苦型 (Dark Low-Bitterness)
+device: xbloom-studio
+dripper: omni
+dose_g: 16
+ratio: 14.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 66
+  rpm: 60
+pours:
+  - label: bloom
+    volume_ml: 44
+    temperature: 86
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 30
+    agitate_before: false
+    agitate_after: false
+  - label: main-body
+    volume_ml: 90
+    temperature: 85
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: sweet-tail
+    volume_ml: 90
+    temperature: 84
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+provenance:
+  source: archetype
+  target_profile: "Dark chocolate, roasted nuts, syrupy body with minimal harsh bitterness"
+  rationale: "Porous dark roasts over-extract easily; coarse grind (66), 60 RPM for body, and 84–86°C center/circular pours highlight sweetness."
+notes: "Starter for Sumatra Mandheling, Brazil medium-dark, or Japanese kissaten-style dark roasts."

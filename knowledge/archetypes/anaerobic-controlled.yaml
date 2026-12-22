@@ -1,0 +1,42 @@
+schema_version: 1
+id: archetype-anaerobic-controlled
+name: 厌氧/特殊处理 · 干净控萃型 (Anaerobic Controlled)
+device: xbloom-studio
+dripper: omni
+dose_g: 15
+ratio: 15.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 60
+  rpm: 80
+pours:
+  - label: gentle-bloom
+    volume_ml: 45
+    temperature: 89
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 30
+    agitate_before: false
+    agitate_after: false
+  - label: main-pour
+    volume_ml: 100
+    temperature: 88
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: clean-tail
+    volume_ml: 80
+    temperature: 87
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+provenance:
+  source: archetype
+  target_profile: "Expressive aromatics without boozy bitterness or dry fermented astringency"
+  rationale: "High solubility anaerobic/co-fermented beans extract fast; 3 calm pours at 87–89°C and grind 60 keep the cup clean and sweet."
+notes: "Starter for anaerobic natural, thermal shock, carbonic maceration, or yeast-inoculated lots."

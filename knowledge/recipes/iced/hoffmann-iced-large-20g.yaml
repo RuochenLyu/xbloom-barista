@@ -1,0 +1,57 @@
+schema_version: 1
+id: recipe-hoffmann-iced-large-20g
+name: Hoffmann 大杯冰手冲 · 20g（适配）
+method_name: Hoffmann 大杯冰冲
+device: xbloom-studio
+dripper: other
+dose_g: 20
+ratio: 9.2
+bypass_ml: 0
+ice_g: 120
+grinder:
+  enabled: true
+  size: 50
+  rpm: 90
+pours:
+  - label: bloom
+    volume_ml: 60
+    temperature: 95
+    flow_ml_s: 3.1
+    pattern: spiral
+    pause_s: 28
+    agitate_before: false
+    agitate_after: false
+  - label: flash-main-pour
+    volume_ml: 124
+    temperature: 95
+    flow_ml_s: 3.3
+    pattern: circular
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - hoffmann
+  - iced
+  - flash-brew
+  - large-dose
+  - 20g
+  - v60
+  - light
+  - light-medium
+  - washed
+  - other
+provenance:
+  source: curated
+  author: xbloom-barista (inspired by James Hoffmann)
+  method: hoffmann-iced-v60
+  verified_on_hardware: false
+  target_profile: 60% 热水 + 40% 冰块配比的大杯急冷冰手冲，香气饱满、果酸明快不水感
+  rationale: 20 g 偏细研磨搭配 184 mL（95°C）两段快速注水直落 120 g 实心冰上（总液重约 304 g，相当于 1:15.2），补足大杯冰手冲场景。
+notes: xBloom Studio 适配思路（非原版还原）：需 02 号以上第三方滤杯，提前在壶底放 120 g 冰块，冲完顺手轻摇化冰；原版手动还包含搅动步骤。
+i18n:
+  en:
+    name: Hoffmann Large Flash Iced · 20g (Adapted)
+    method_name: Hoffmann Large Iced
+    target_profile: Full-sized 60/40 flash-iced mug with crisp fruit acidity and zero wateriness
+    rationale: Brews 20 g fine-medium with 184 mL at 95°C across two crisp pours over 120 g solid ice (~304 g total, ~1:15.2 effective ratio).
+    notes: xBloom Studio adaptation (requires size 02+ third-party dripper and 120 g ice in server); swirl once finished to finish chilling.

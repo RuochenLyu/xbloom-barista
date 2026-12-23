@@ -1,10 +1,12 @@
 """Optional stdio MCP Server (`xbar-mcp`) wrapping ``xbloom_barista.services``.
 
 Safety invariant:
-  - NEVER registers ``brew_start`` or ``raw_ble_write``.
+  - NEVER registers ``raw_ble_write``.
   - ``brew_load`` is strictly arm-only and returns explicit ``transport`` + ``simulated`` fields.
+  - ``brew_start`` is opt-in and strictly gated by ``allow_remote_start = true`` in
+    out-of-repo ``XBAR_HOME/config.toml`` (default ``false`` -> ``E_SAFETY_POLICY``).
   - Every tool catches ``XBarError`` and Pydantic ``ValidationError`` into a structured JSON error
-    envelope so agents never lose error codes or recovery hints.
+    envelope (with both ``error`` and ``errors``) so agents never lose error codes or hints.
 """
 
 from __future__ import annotations
@@ -16,8 +18,8 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from ..config import load_config
-from ..domain.errors import ErrorCode, XBarError
+from ..config import load_config, resolve_transport_name
+from ..domain.errors import ErrorCode, ExitCode, XBarError
 from ..i18n import resolve_lang
 from ..knowledge_base.loader import KnowledgeBase
 from ..services import brew_service, community_service, journal_service, recipe_service
@@ -29,29 +31,22 @@ def _dump(payload: dict[str, Any]) -> str:
 
 def _format_mcp_error(exc: Exception) -> str:
     if isinstance(exc, XBarError):
-        return _dump({"ok": False, "error": exc.to_dict()})
+        err_dict = exc.to_dict()
+        return _dump({"ok": False, "error": err_dict, "errors": [err_dict]})
     if isinstance(exc, ValidationError):
-        return _dump(
-            {
-                "ok": False,
-                "error": {
-                    "code": ErrorCode.E_SCHEMA.value,
-                    "message": str(exc),
-                    "details": exc.errors(),
-                    "retryable": False,
-                },
-            }
-        )
-    return _dump(
-        {
-            "ok": False,
-            "error": {
-                "code": ErrorCode.E_INTERNAL.value,
-                "message": str(exc),
-                "retryable": False,
-            },
+        err_dict = {
+            "code": ErrorCode.E_SCHEMA.value,
+            "message": str(exc),
+            "details": exc.errors(),
+            "retryable": False,
         }
-    )
+        return _dump({"ok": False, "error": err_dict, "errors": [err_dict]})
+    err_dict = {
+        "code": ErrorCode.E_INTERNAL.value,
+        "message": str(exc),
+        "retryable": False,
+    }
+    return _dump({"ok": False, "error": err_dict, "errors": [err_dict]})
 
 
 def _run_sync(fn: Callable[[], dict[str, Any]]) -> str:
@@ -169,6 +164,100 @@ def build_mcp_server() -> Any:
         return await _run_async(_impl)
 
     @mcp.tool()
+    async def brew_start(
+        recipe_yaml: str,
+        bean_yaml: str | None = None,
+        card_copy: str | None = None,
+        transport: str | None = None,
+        auto_switch_pro: bool = False,
+        again: bool = False,
+        background: bool | None = None,
+        lang: str | None = None,
+    ) -> str:
+        """可选远程自动开冲（需 XBAR_HOME/config.toml 开启 allow_remote_start=true 且用户当轮明确要求）/ Opt-in remote brew start (8002)."""
+
+        async def _impl() -> dict[str, Any]:
+            cfg = load_config()
+            eff_lang = resolve_lang(lang, cfg.language)
+            eff_kind = resolve_transport_name(transport, cfg)
+            eff_bg = (eff_kind == "ble") if background is None else background
+            raw_recipe = recipe_service.parse_recipe_text(recipe_yaml)
+            raw_bean = recipe_service.parse_recipe_text(bean_yaml) if bean_yaml else None
+            kind, simulated, result = await brew_service.start_brew_on_device(
+                cfg,
+                raw_recipe,
+                raw_bean=raw_bean,
+                cli_transport=eff_kind,
+                auto_switch_pro=auto_switch_pro,
+                background=eff_bg,
+                force_again=again,
+                card_copy=card_copy,
+                lang=eff_lang,
+            )
+            return {
+                "ok": True,
+                "transport": kind,
+                "simulated": simulated,
+                "data": result,
+                "warnings": result.get("warnings") or [],
+            }
+
+        return await _run_async(_impl)
+
+    @mcp.tool()
+    async def brew_result(
+        brew_id: str,
+        wait_s: float = 0.0,
+        render_card: bool = True,
+        export_png: bool = True,
+        card_copy: str | None = None,
+        confirm_finished: bool = False,
+        lang: str | None = None,
+    ) -> str:
+        """查询冲煮进度或获取最终摘要与极简结果卡（SVG/PNG + 文字卡）/ Get brew progress or final BrewSummary & result card."""
+
+        async def _impl() -> dict[str, Any]:
+            cfg = load_config()
+            eff_lang = resolve_lang(lang, cfg.language)
+            res = await brew_service.get_brew_result(
+                cfg,
+                brew_id,
+                wait_s=wait_s,
+                render_card=render_card,
+                export_png=export_png,
+                card_copy=card_copy,
+                confirm_finished=confirm_finished,
+                lang=eff_lang,
+            )
+            return {
+                "ok": True,
+                "transport": res.get("transport"),
+                "simulated": res.get("simulated"),
+                "data": res,
+                "warnings": res.get("warnings") or [],
+            }
+
+        return await _run_async(_impl)
+
+    @mcp.tool()
+    async def brew_stop(transport: str | None = None) -> str:
+        """立即停止当前冲煮或卸除已上膛配方（支持穿透监听锁）/ Immediately stop active brew or unload armed recipe."""
+
+        async def _impl() -> dict[str, Any]:
+            cfg = load_config()
+            kind, simulated, result = await brew_service.stop_active_brew(
+                cfg, cli_transport=transport
+            )
+            return {
+                "ok": True,
+                "transport": kind,
+                "simulated": simulated,
+                "data": result,
+            }
+
+        return await _run_async(_impl)
+
+    @mcp.tool()
     def bean_add(bean_yaml: str) -> str:
         """保存识别出的咖啡豆档案到 XBAR_HOME / Save an identified coffee bean profile."""
 
@@ -182,15 +271,36 @@ def build_mcp_server() -> Any:
 
     @mcp.tool()
     def get_brew_context(
-        bean_id: str | None = None, iced: bool = False, lang: str | None = None
+        bean_id: str | None = None,
+        bean_yaml: str | None = None,
+        goal: str | None = None,
+        dose_g: int | None = None,
+        iced: bool = False,
+        verbose: bool = False,
+        lang: str | None = None,
     ) -> str:
-        """获取豆子信息、历史冲煮、高分相似杯、推荐原型/方案与硬件约束 / Assemble AI barista context."""
+        """一步建档（可选）并返回设备就绪状态、可直接开冲的已校验方案 plan 与备选方案 / Assemble AI barista context & validated brew plan."""
 
         def _impl() -> dict[str, Any]:
             cfg = load_config()
             eff_lang = resolve_lang(lang, cfg.language)
+            raw_bean = recipe_service.parse_recipe_text(bean_yaml) if bean_yaml else None
+            norm_goal = goal.strip().lower() if goal else None
+            if norm_goal is not None and norm_goal not in ("balanced", "sweet", "bright", "body"):
+                raise XBarError(
+                    ErrorCode.E_SCHEMA,
+                    f"Invalid goal '{goal}'. Allowed: balanced | sweet | bright | body.",
+                    exit_code=ExitCode.VALIDATION_ERROR,
+                )
             ctx = journal_service.build_agent_context(
-                cfg, bean_id=bean_id, iced=iced, lang=eff_lang
+                cfg,
+                bean_id=bean_id,
+                raw_bean=raw_bean,
+                goal=norm_goal,  # type: ignore[arg-type]
+                dose_g=dose_g,
+                iced=iced,
+                verbose=verbose,
+                lang=eff_lang,
             )
             return {"ok": True, **ctx}
 

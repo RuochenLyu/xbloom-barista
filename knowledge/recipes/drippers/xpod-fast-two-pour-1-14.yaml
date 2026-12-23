@@ -1,6 +1,7 @@
 schema_version: 1
 id: recipe-xpod-fast-two-pour-1-14
 name: xPod 1:14 快速二段饱满型
+method_name: xPod 快速二段
 device: xbloom-studio
 dripper: xpod
 dose_g: 15
@@ -46,6 +47,7 @@ notes: 仅适用于官方 15 g xPod 胶囊滤杯。
 i18n:
   en:
     name: xPod 1:14 Fast 2-Pour · Concentrated Sweet
+    method_name: xPod Fast 2-Pour
     target_profile: Quick, concentrated, sweet cup tailored for official 15 g xPod capsules
     rationale: "Mirrors popular xPod 1:14 (210 mL) 2-pour schedules: 60 mL bloom plus a steady 3.0 mL/s 150 mL main pour (wire-chunked 127+23 mL)."
     notes: Specifically calibrated for official 15 g xBloom xPod capsules.

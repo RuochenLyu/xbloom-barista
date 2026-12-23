@@ -195,6 +195,11 @@ class PourStep(StrictModel):
 
 class RecipeLocaleText(StrictModel):
     name: str | None = Field(default=None, description="Localized recipe display name")
+    method_name: str | None = Field(
+        default=None,
+        max_length=32,
+        description="Localized short brew method name for result cards",
+    )
     notes: str | None = Field(default=None, description="Localized usage or brewing notes")
     target_profile: str | None = Field(
         default=None, description="Localized flavor/body target profile"
@@ -232,6 +237,11 @@ class Recipe(StrictModel):
     schema_version: Literal[1] = 1
     id: str = Field(..., min_length=1, max_length=128, pattern=SAFE_ID_PATTERN.pattern)
     name: str = Field(..., min_length=1)
+    method_name: str | None = Field(
+        default=None,
+        max_length=32,
+        description="Optional short brew method name for result cards (e.g. '四段阶梯降温')",
+    )
     parent_id: str | None = Field(default=None, max_length=128, pattern=SAFE_ID_PATTERN.pattern)
     bean_id: str | None = Field(default=None, max_length=128, pattern=SAFE_ID_PATTERN.pattern)
     device: Literal["xbloom-studio"] = "xbloom-studio"
@@ -343,17 +353,31 @@ class Recipe(StrictModel):
         return self.planned_water_ml + (self.ice_g or 0)
 
     @property
-    def estimated_brew_time_s(self) -> int:
+    def estimated_pour_time_s(self) -> int:
+        """Estimated pour + pause + drawdown duration excluding burr adjust & grinding."""
         pour_time = sum(p.volume_ml / p.flow_ml_s for p in self.pours)
-        pause_time = sum(p.pause_s for p in self.pours)
-        grind_time = 12 if self.grinder.enabled else 0
-        return round(grind_time + pour_time + pause_time + 20)
+        pause_time = sum(p.pause_s for p in self.pours[:-1])
+        return round(pour_time + pause_time + 22)
+
+    @property
+    def estimated_brew_time_s(self) -> int:
+        """Estimated total wall time from start (8002) to enjoy (40512), including grinding."""
+        grind_time = 38 if self.grinder.enabled else 0
+        return grind_time + self.estimated_pour_time_s
 
     def localized_name(self, lang: str = "zh") -> str:
         loc = self.i18n.get(lang)
         if loc and loc.name:
             return loc.name
         return self.name
+
+    def localized_method_name(self, lang: str = "zh") -> str | None:
+        loc = self.i18n.get(lang)
+        if loc and loc.method_name:
+            return loc.method_name
+        if self.method_name and (lang == "zh" or self.method_name.isascii()):
+            return self.method_name
+        return None
 
     def localized_notes(self, lang: str = "zh") -> str | None:
         loc = self.i18n.get(lang)
@@ -427,7 +451,7 @@ class CompiledRecipe(StrictModel):
 
 
 class CommandPlan(StrictModel):
-    operation: Literal["load", "preset_sync"]
+    operation: Literal["load", "preset_sync", "brew_start"]
     plan_hash: str
     recipe_ids: list[str]
     frames: list[FrameSpec]
@@ -518,6 +542,53 @@ class TastingFeedback(StrictModel):
     recorded_at: datetime | None = None
 
 
+class BrewStageSummary(StrictModel):
+    label: str
+    start_s: float
+    end_s: float
+    target_ml: int
+    cumulative_ml: int
+    pause_s: int = 0
+    temperature: int | Literal["RT", "BP"] | None = None
+    pattern: PatternName = "center"
+    flow_ml_s: float = 3.0
+
+
+class BrewSummary(StrictModel):
+    """Semantic brew summary consumed by Brew Result Cards and future App UIs (no serial/raw opcodes)."""
+
+    status: Literal["armed", "brewing", "paused", "completed", "aborted", "unknown", "failed"]
+    start_mode: Literal["manual", "remote"] = "manual"
+    simulated: bool = False
+    hot_water_only: bool = False
+    bean_name: str | None = None
+    bean_meta: str | None = None
+    bean_meta_items: list[str] = Field(default_factory=list)
+    process: str | None = None
+    roast_level: RoastLevel = "unknown"
+    tasting_notes: list[str] = Field(default_factory=list)
+    method_name: str | None = None
+    ratio: float | None = None
+    ice_g: int | None = None
+    dose_g: int
+    planned_water_ml: int
+    actual_water_ml: float | None = None
+    grind_size: int = 0
+    estimated_duration_s: int | None = None
+    estimated_total_s: int | None = None
+    actual_duration_s: float | None = None
+    watch_end_reason: str | None = None
+    curve_points: list[tuple[float, float]] = Field(default_factory=list)
+    planned_curve_points: list[tuple[float, float]] = Field(default_factory=list)
+    curve_complete: bool = False
+    recorded_stage_count: int | None = None
+    stages: list[BrewStageSummary] = Field(default_factory=list)
+    card_copy: str | None = None
+    card_svg_path: str | None = None
+    card_png_path: str | None = None
+    updated_at: datetime | None = None
+
+
 class BrewExecution(StrictModel):
     transport: Literal["sim", "ble", "replay"]
     simulated: bool
@@ -526,17 +597,24 @@ class BrewExecution(StrictModel):
     device_serial: str | None = None
     acknowledged_opcodes: list[int] = Field(default_factory=list)
     readback_grind: int | None = None
-    readback_status: Literal["verified", "mismatch", "unavailable", "not_applicable"] = "verified"
+    readback_status: Literal[
+        "verified", "deferred", "inconclusive", "mismatch", "unavailable", "not_applicable"
+    ] = "verified"
     planned_water_ml: int | None = None
     reported_water_ml: float | None = None
     raw_scale_g: float | None = None
     external_scale_g: float | None = None
     total_time_s: int | None = None
     start_command_sent: bool = False
+    start_mode: Literal["manual", "remote"] = "manual"
+    watch_end_reason: str | None = None
+    user_confirmed_finished: bool = False
+    worker_pid: int | None = None
+    error_message: str | None = None
 
 
 class BrewRecord(StrictModel):
-    schema_version: Literal[1] = 1
+    schema_version: Literal[1, 2] = 2
     id: str = Field(..., min_length=1, max_length=128, pattern=SAFE_ID_PATTERN.pattern)
     created_at: datetime
     bean_id: str | None = Field(default=None, max_length=128, pattern=SAFE_ID_PATTERN.pattern)
@@ -546,6 +624,8 @@ class BrewRecord(StrictModel):
     recipe_snapshot: dict[str, Any]
     compiled_summary: dict[str, Any]
     execution: BrewExecution
+    card_copy: str | None = None
+    summary: BrewSummary | None = None
     tasting: TastingFeedback | None = None
 
     @field_validator("id", "recipe_id", mode="before")

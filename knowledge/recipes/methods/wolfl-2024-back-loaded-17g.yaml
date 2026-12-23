@@ -1,0 +1,73 @@
+schema_version: 1
+id: recipe-wolfl-2024-back-loaded-17g
+name: Wölfl 2024 冠军思路 · 恒温后重四段
+method_name: 恒温后重四段
+device: xbloom-studio
+dripper: omni
+dose_g: 17
+ratio: 15.9
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 57
+  rpm: 90
+pours:
+  - label: bloom
+    volume_ml: 60
+    temperature: 93
+    flow_ml_s: 3.0
+    pattern: spiral
+    pause_s: 23
+    agitate_before: false
+    agitate_after: false
+  - label: build-2
+    volume_ml: 60
+    temperature: 93
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 23
+    agitate_before: false
+    agitate_after: false
+  - label: build-3
+    volume_ml: 50
+    temperature: 93
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 26
+    agitate_before: false
+    agitate_after: false
+  - label: heavy-finish
+    volume_ml: 100
+    temperature: 93
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - wbrc-2024
+  - martin-wolfl
+  - flat-bottom
+  - back-loaded
+  - four-pour
+  - constant-temp
+  - light
+  - washed
+  - geisha
+  - omni
+  - hot
+provenance:
+  source: curated
+  author: xbloom-barista (inspired by Martin Wölfl, 2024 WBrC)
+  method: wbrc-2024-back-loaded
+  verified_on_hardware: false
+  target_profile: 顺滑圆润、甜感连贯、花果干净的平底大杯（17 g / 270 mL）
+  rationale: 全程恒定 93°C 搭配 60 + 60 + 50 + 100 = 270 mL 的前稳后重结构，末段 100 mL 轻柔拉高液面冲刷甜感，适合平底 Omni 滤杯与高海拔浅烘豆。
+notes: xBloom Studio 适配思路（非原版还原）：原版使用 Orea V4 快流底滤杯与 Melodrip 分水器；这里以 Omni 平底 3.0 mL/s 柔和环形注水近似其低搅动思路。
+i18n:
+  en:
+    name: Martin Wölfl 2024 Inspired · Back-Loaded 4-Pour
+    method_name: Back-Loaded 4-Pour
+    target_profile: Silky, cohesive sweetness and clean florals in a 17 g / 270 mL flat-bottom cup
+    rationale: Holds a steady 93°C across 60 + 60 + 50 + 100 = 270 mL, finishing with a calm 100 mL circular pour to lift sweetness on a flat coffee bed.
+    notes: xBloom Studio adaptation (not a literal reproduction of the 2024 WBrC routine, which used an Orea V4 fast bottom and Melodrip).

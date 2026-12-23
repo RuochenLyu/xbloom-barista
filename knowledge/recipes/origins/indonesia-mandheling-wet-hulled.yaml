@@ -1,6 +1,7 @@
 schema_version: 1
 id: recipe-indonesia-mandheling-wet-hulled
 name: 印尼曼特宁湿刨深烘 · 奶油可可低苦三段式
+method_name: 三段低温醇厚
 device: xbloom-studio
 dripper: omni
 dose_g: 16
@@ -57,6 +58,7 @@ notes: 适用于黄金曼特宁、林东曼特宁或巴西中深烘黑巧风格�
 i18n:
   en:
     name: Indonesia Mandheling Wet-Hulled · Creamy Cocoa 3-Pour
+    method_name: 3-Pour Low-Temp
     target_profile: Lush dark chocolate, sweet cedar spice, and creamy body with restrained bitterness
     rationale: Porous wet-hulled dark roasts shine at coarse 67 grind, 60 RPM body-focused feed, and gentle 86→84°C three-pour extraction.
     notes: Ideal for Golden/Lintong Mandheling and chocolate-forward dark roasts.

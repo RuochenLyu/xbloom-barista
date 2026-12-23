@@ -74,15 +74,89 @@ def test_cli_doctor_and_validate_and_load_sim_json_contract(tmp_path: Path, monk
     assert json.loads(r_sync_ok.stdout)["simulated"] is True
 
 
-def test_cli_never_exposes_brew_start() -> None:
+def test_cli_brew_commands_and_opt_in_remote_start_gate(tmp_path: Path, monkeypatch) -> None:
     from xbloom_barista.cli.main import brew_app
 
-    registered = {cmd.name for cmd in brew_app.registered_commands}
-    assert registered == {"plan", "load", "cancel"}
-    assert "start" not in registered
+    home_dir = tmp_path / "start_home"
+    monkeypatch.setenv("XBAR_HOME", str(home_dir))
+    monkeypatch.setenv("XB_TRANSPORT", "sim")
 
-    res = runner.invoke(app, ["brew", "start"])
-    assert res.exit_code != 0
+    registered = {cmd.name for cmd in brew_app.registered_commands}
+    assert registered == {"plan", "load", "start", "result", "stop", "cancel"}
+
+    # `brew load` must NEVER accept `--start`
+    sample_path = str(REPO_ROOT / "examples/recipes/ethiopia-washed-v1.yaml")
+    r_load_start = runner.invoke(app, ["brew", "load", sample_path, "--start"])
+    assert r_load_start.exit_code != 0
+
+    # 1. Default policy (allow_remote_start = false) MUST reject `brew start` with exit 3
+    r_denied = runner.invoke(app, ["brew", "start", sample_path, "--transport", "sim", "--json"])
+    assert r_denied.exit_code == 3
+    denied_env = json.loads(r_denied.stdout)
+    assert denied_env["ok"] is False
+    assert denied_env["errors"][0]["code"] == "E_SAFETY_POLICY"
+
+    # 2. Opt-in `allow_remote_start = true` in XBAR_HOME/config.toml unlocks `brew start`
+    home_dir.mkdir(parents=True, exist_ok=True)
+    (home_dir / "config.toml").write_text("allow_remote_start = true\n", encoding="utf-8")
+
+    r_start = runner.invoke(
+        app,
+        [
+            "brew",
+            "start",
+            sample_path,
+            "--transport",
+            "sim",
+            "--card-copy",
+            "预计入口是清亮的柑橘和红茶香，放温后枫糖甜会更明显。",
+            "--json",
+        ],
+    )
+    assert r_start.exit_code == 0, r_start.stdout
+    start_env = json.loads(r_start.stdout)
+    assert start_env["ok"] is True
+    assert start_env["simulated"] is True
+    assert start_env["data"]["start_command_sent"] is True
+    assert start_env["data"]["state"] == "COMPLETED"
+    assert start_env["data"]["card_generated"] is True
+    brew_id = start_env["data"]["brew_id"]
+    assert Path(start_env["data"]["card_svg_path"]).is_file()
+
+    # 3. Same recipe within 15 min is deduplicated unless --again is passed
+    r_dup = runner.invoke(app, ["brew", "start", sample_path, "--transport", "sim", "--json"])
+    assert r_dup.exit_code == 0
+    dup_env = json.loads(r_dup.stdout)
+    assert dup_env["data"]["deduplicated"] is True
+    assert dup_env["data"]["brew_id"] == brew_id
+    assert dup_env["data"]["start_command_sent"] is False
+
+    r_again = runner.invoke(
+        app, ["brew", "start", sample_path, "--again", "--transport", "sim", "--json"]
+    )
+    assert r_again.exit_code == 0
+    again_env = json.loads(r_again.stdout)
+    assert again_env["data"]["deduplicated"] is False
+    assert again_env["data"]["brew_id"] != brew_id
+
+    # 4. brew result, journal card, and brew stop
+    r_res = runner.invoke(app, ["brew", "result", brew_id, "--json"])
+    assert r_res.exit_code == 0
+    res_env = json.loads(r_res.stdout)
+    assert res_env["ok"] is True
+    assert res_env["data"]["card_generated"] is True
+    assert "模拟演示" in res_env["data"]["text_card"]
+
+    custom_svg = tmp_path / "custom.svg"
+    r_card = runner.invoke(
+        app, ["journal", "card", brew_id, "-o", str(custom_svg), "--no-png", "--json"]
+    )
+    assert r_card.exit_code == 0
+    assert custom_svg.is_file()
+
+    r_stop = runner.invoke(app, ["brew", "stop", "--transport", "sim", "--json"])
+    assert r_stop.exit_code == 0
+    assert json.loads(r_stop.stdout)["data"]["cancelled"] is True
 
 
 def test_cli_bilingual_default_zh_english_switch_and_device_watch(

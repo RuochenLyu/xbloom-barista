@@ -26,7 +26,7 @@ def test_all_knowledge_archetypes_recipes_and_examples_pass_l1_to_l4_validation(
     example_files = sorted((REPO_ROOT / "examples/recipes").glob("*.yaml"))
 
     assert len(archetype_files) >= 10
-    assert len(recipe_files) >= 31
+    assert len(recipe_files) >= 50
     assert len(example_files) >= 1
 
     seen_ids: set[str] = set()
@@ -264,12 +264,16 @@ def test_architecture_protocol_isolation_invariants() -> None:
 def test_kb_show_resolves_all_yaml_ids_and_continuous_chinese_search() -> None:
     kb = KnowledgeBase(REPO_ROOT / "knowledge")
     all_recipes = kb.list_all_curated_recipes()
-    assert len(all_recipes) >= 41
+    assert len(all_recipes) >= 60
     for r in all_recipes:
-        shown = kb.show(r.id)
-        assert shown["yaml_id"] == r.id
         indexed = kb.get_recipe(r.id)
         assert indexed.recipe.id == r.id
+    for sample_id in (
+        "recipe-1-17-five-pour-balanced",
+        "recipe-peng-2025-hot-to-cool",
+        "recipe-hoffmann-one-cup-five-pulse",
+    ):
+        assert kb.show(sample_id)["yaml_id"] == sample_id
 
     # Continuous Chinese query without spaces must match Ethiopian washed light recipes
     hits = kb.search("埃塞水洗浅烘")

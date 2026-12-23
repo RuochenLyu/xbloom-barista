@@ -1,6 +1,7 @@
 schema_version: 1
 id: archetype-honey-balanced-medium
 name: 蜜处理 / 中浅烘 · 平衡甜感型
+method_name: 四段均衡降温
 device: xbloom-studio
 dripper: omni
 dose_g: 16
@@ -62,6 +63,7 @@ notes: 适用于哥斯达黎加黄/红/黑蜜处理、哥伦比亚中浅烘或�
 i18n:
   en:
     name: Honey / Medium-Light · Balanced Sweetness
+    method_name: 4-Pour Balanced
     target_profile: Caramel/honey sweetness, silky medium body, mild stone-fruit acidity
     rationale: 16 g at 1:15 (240 mL) enhances body and sweetness; 88–90°C avoids roasty bite on medium-light beans.
     notes: Starter for yellow/red/black honey Costa Rica, Colombia, or balanced medium-roast washed coffees.

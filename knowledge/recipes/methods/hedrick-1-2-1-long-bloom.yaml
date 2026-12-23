@@ -1,0 +1,64 @@
+schema_version: 1
+id: recipe-hedrick-1-2-1-long-bloom
+name: Hedrick 1-2-1 两分钟长闷蒸（适配）
+method_name: Hedrick 长闷一主注
+device: xbloom-studio
+dripper: other
+dose_g: 15
+ratio: 17.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 49
+  rpm: 90
+pours:
+  - label: long-bloom-1
+    volume_ml: 30
+    temperature: 95
+    flow_ml_s: 3.0
+    pattern: spiral
+    pause_s: 59
+    agitate_before: false
+    agitate_after: false
+  - label: long-bloom-2
+    volume_ml: 15
+    temperature: 95
+    flow_ml_s: 3.0
+    pattern: spiral
+    pause_s: 48
+    agitate_before: false
+    agitate_after: false
+  - label: single-main-pour
+    volume_ml: 210
+    temperature: 95
+    flow_ml_s: 3.2
+    pattern: spiral
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - hedrick
+  - 1-2-1
+  - long-bloom
+  - single-pour
+  - 1-17
+  - v60
+  - light
+  - washed
+  - other
+  - hot
+provenance:
+  source: curated
+  author: xbloom-barista (inspired by Lance Hedrick)
+  method: hedrick-1-2-1
+  verified_on_hardware: false
+  target_profile: 极低搅动、甜润通透、细粉不易堵水的浅烘长闷蒸风味
+  rationale: 通过两段串联停顿实现接近 2 分钟的充分闷蒸润湿，再以一次 210 mL 连续主注完成萃取，适合高密度极浅烘与细粉偏多的豆款。
+notes: xBloom Studio 适配思路（非原版还原）：因单段停顿上限 59 秒将闷蒸拆成 30+15 mL 两段，且原版 18 g 主注超过单段 240 mL 上限故缩至 15 g；210 mL 主注会自动分块下发。
+i18n:
+  en:
+    name: Hedrick 1-2-1 Two-Minute Long Bloom (Adapted)
+    method_name: Hedrick 1-2-1
+    target_profile: Low-agitation, sweet, and transparent cup that avoids fines stalling on dense light roasts
+    rationale: Chains two bloom steps to achieve a ~2-minute extended bloom before a single 210 mL continuous main pour at 95°C.
+    notes: "xBloom Studio adaptation (not a literal reproduction): bloom is split across two steps due to the 59 s per-pour pause cap and scaled to 15 g to stay under the 240 mL single-pour limit; the 210 mL main pour chunks automatically on wire."

@@ -50,8 +50,12 @@ MESSAGES: dict[str, dict[Language, str]] = {
         "en": "Default transport is 'sim' (offline simulator); pass '--transport ble' or configure default_transport = 'ble' to connect over BLE.",
     },
     "doctor.note_no_remote_start": {
-        "zh": "远程软件启动热水冲煮已禁用（仅上膛模式）；请在 xBloom Studio 机身上物理确认启动。",
-        "en": "Remote software brew start is disabled (arm-only mode); confirm physically on the machine.",
+        "zh": "远程软件启动热水冲煮默认已禁用（仅上膛模式）；如需启用，请在 XBAR_HOME/config.toml 设置 allow_remote_start = true。",
+        "en": "Remote software brew start is disabled by default (arm-only mode); set allow_remote_start = true in XBAR_HOME/config.toml to opt in.",
+    },
+    "doctor.note_remote_start_enabled": {
+        "zh": "已显式开启 allow_remote_start = true：`brew start` 可在用户当轮明确要求时发送 8002（`brew load` 与 `preset sync` 仍严格仅上膛）。",
+        "en": "Opt-in allow_remote_start = true is active: `brew start` may emit 8002 on explicit user request (`brew load` and `preset sync` remain arm-only).",
     },
     "doctor.summary": {
         "zh": (
@@ -74,6 +78,10 @@ MESSAGES: dict[str, dict[Language, str]] = {
     "brew.load.next_step": {
         "zh": "配方已上膛（未发送启动指令），请在 xBloom Studio 机身上物理确认开始冲煮。",
         "en": "Recipe armed (no start command sent). Confirm physically on xBloom Studio to start brewing.",
+    },
+    "brew.load.next_step_screen_verify": {
+        "zh": "配方已上膛（未发送启动指令）。机身屏幕应显示「{grind_size} | {ratio} | ▶」；若屏幕研磨度不符请勿按旋钮，先运行 `xbar brew cancel`。核对无误后按机身右侧 ▶ 开始冲煮。",
+        "en": "Recipe armed (no start command sent). Screen should display '{grind_size} | {ratio} | ▶'; if grind does not match, do NOT press start — run `xbar brew cancel`. Press ▶ on xBloom Studio to brew.",
     },
     "brew.load.next_step_sim": {
         "zh": "模拟器上膛演练完成（未连接真实设备）；真机推送请传入 --transport ble。",
@@ -116,6 +124,42 @@ MESSAGES: dict[str, dict[Language, str]] = {
     "brew.load.tag_ble": {
         "zh": "[green]真机蓝牙 (LIVE BLE)[/green]",
         "en": "[green]LIVE BLE[/green]",
+    },
+    "brew.start.summary": {
+        "zh": (
+            "{tag} 状态={state} `{recipe_id}` | brew_id={brew_id} | "
+            "{dose_g}g / {water_ml}mL | 研磨={grind_size} | "
+            "预计约 {estimated_s}s -> {next_step}"
+        ),
+        "en": (
+            "{tag} state={state} `{recipe_id}` | brew_id={brew_id} | "
+            "{dose_g}g / {water_ml}mL | grind={grind_size} | "
+            "est ~{estimated_s}s -> {next_step}"
+        ),
+    },
+    "brew.start.next_step_running": {
+        "zh": "已发送 8002 启动冲煮，后台监听进行中；可用 `xbar brew result {brew_id}` 查看进度与结果卡，或用 `xbar brew stop` 立即停止。",
+        "en": "Sent 8002 to start brewing; background watch active. Check progress/card with `xbar brew result {brew_id}` or stop with `xbar brew stop`.",
+    },
+    "brew.start.next_step_completed": {
+        "zh": "冲煮已完成并生成结果卡；品尝后可用 `xbar journal feedback {brew_id}` 记录风味并微调下一杯。",
+        "en": "Brew completed and result card generated; record tasting notes via `xbar journal feedback {brew_id}` to refine the next cup.",
+    },
+    "brew.start.next_step_dedup": {
+        "zh": "这款「{bean_name}」15 分钟内刚冲过一杯（brew_id={brew_id}）；如确认要再来一杯，请传入 --again。",
+        "en": "A cup of '{bean_name}' was already brewed within 15 minutes (brew_id={brew_id}); pass --again to brew another cup.",
+    },
+    "brew.start.next_step_dedup_active": {
+        "zh": "「{bean_name}」还在冲煮中（brew_id={brew_id}），请等待完成，不要重复开冲。",
+        "en": "'{bean_name}' is still brewing (brew_id={brew_id}); wait for completion instead of starting another brew.",
+    },
+    "brew.start.next_step_dedup_unknown": {
+        "zh": "上一杯「{bean_name}」的记录中断、状态不明（brew_id={brew_id}）；请先看一眼机器确认是否已冲完并回到主页，确认后运行 `xbar brew result {brew_id} --confirm-finished` 结单再开始下一杯。",
+        "en": "Previous brew '{bean_name}' was interrupted with unknown state (brew_id={brew_id}); check the xBloom Studio screen first, then run `xbar brew result {brew_id} --confirm-finished` to close it before starting the next cup.",
+    },
+    "brew.start.next_step_sim": {
+        "zh": "模拟器开冲演练完成（未连接真实设备）；真机冲煮请使用 --transport ble。",
+        "en": "Simulator brew-start dry-run completed (no physical machine touched); use --transport ble for real hardware.",
     },
     "recipe.validate.summary": {
         "zh": (

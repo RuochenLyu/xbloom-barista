@@ -1,0 +1,72 @@
+schema_version: 1
+id: recipe-kasuya-devil-temp-drop-20g
+name: 粕谷哲「恶魔」降温思路 · 90→70°C 四段
+method_name: 90→70°C 阶梯降温
+device: xbloom-studio
+dripper: other
+dose_g: 20
+ratio: 14.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 54
+  rpm: 80
+pours:
+  - label: hot-bloom
+    volume_ml: 60
+    temperature: 90
+    flow_ml_s: 3.1
+    pattern: spiral
+    pause_s: 10
+    agitate_before: false
+    agitate_after: false
+  - label: hot-extract
+    volume_ml: 60
+    temperature: 90
+    flow_ml_s: 3.1
+    pattern: spiral
+    pause_s: 25
+    agitate_before: false
+    agitate_after: false
+  - label: cool-sweet-1
+    volume_ml: 80
+    temperature: 70
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: cool-sweet-2
+    volume_ml: 80
+    temperature: 70
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - kasuya
+  - devil-temp-drop
+  - multi-temp
+  - 1-14
+  - 20g
+  - sweet
+  - light-medium
+  - medium
+  - other
+  - hot
+provenance:
+  source: curated
+  author: xbloom-barista (inspired by Tetsu Kasuya)
+  method: kasuya-temp-drop-drip
+  verified_on_hardware: false
+  target_profile: 前段 90°C 提取香气与果酸，后半段直降 70°C 温柔收尾，入口圆润高甜、苦涩极低
+  rationale: 利用即时加热实现 20°C 跨温阶梯：前 120 mL 以 90°C 充分打开风味，后 57% 水量（160 mL）降至 70°C 中心慢注，保留甜润厚度并抑制尾段过萃。
+notes: xBloom Studio 适配思路（非原版「恶魔配方」还原）：原版核心依赖 Hario Switch 关阀低温浸泡，机器无法关阀，本方案仅借用其 90→70°C 降温曲线做全程滴滤；需 02 号以上第三方滤杯。
+i18n:
+  en:
+    name: Tetsu Kasuya Devil-Inspired · 90→70°C Temp Drop 4-Pour
+    method_name: 90→70°C Temp Drop
+    target_profile: Aromatic front extraction followed by a 20°C cool finish for silky sweetness and low bitterness
+    rationale: Pours the first 120 mL at 90°C to unlock aromatics, then drops straight to 70°C for the remaining 160 mL (57% of brew water) to keep the finish sweet and gentle.
+    notes: xBloom Studio adaptation (NOT a reproduction of the Hario Switch immersion valve routine — percolation only, borrowing the 90→70°C temperature step); requires a size 02+ third-party dripper.

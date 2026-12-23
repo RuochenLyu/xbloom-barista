@@ -1,6 +1,7 @@
 schema_version: 1
 id: recipe-osmotic-flow-dark-sweet
 name: 渗透流 Osmotic Flow · 深烘焦糖三段式
+method_name: 渗透流三段
 device: xbloom-studio
 dripper: omni
 dose_g: 16
@@ -55,6 +56,7 @@ notes: 适用于新鲜深烘曼特宁、日式法绒风味拼配、巴西深烘�
 i18n:
   en:
     name: Osmotic Flow · Dark Roast Caramel 3-Pour
+    method_name: Osmotic Flow 3-Pour
     target_profile: Velvety dark chocolate, caramel custard, and roasted hazelnut sweetness without charred bitterness
     rationale: Pure center-pour percolation at 3.0 mL/s, 85→83°C, coarse 68 grind, and 60 RPM extracts sweet core solubles without agitating bitter roasted chaff.
     notes: Best for fresh medium-dark to dark Mandheling, Brazil, and Japanese kissaten-style roasts.

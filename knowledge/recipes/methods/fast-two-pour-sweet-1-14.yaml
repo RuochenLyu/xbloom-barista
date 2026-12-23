@@ -1,6 +1,7 @@
 schema_version: 1
 id: recipe-fast-two-pour-sweet-1-14
 name: 1:14 快速二段式 · 浓郁顺滑日常版
+method_name: 快速二段式
 device: xbloom-studio
 dripper: omni
 dose_g: 15
@@ -47,6 +48,7 @@ notes: 若用于浅烘豆且觉得略淡，可将研磨调细至 50–52 格并�
 i18n:
   en:
     name: 1:14 Fast 2-Pour · Rich Smooth Everyday
+    method_name: Fast 2-Pour
     target_profile: Concentrated smooth sweetness with rapid drawdown and ultra-low astringency risk
     rationale: A 50 mL bloom followed by a single 160 mL main pour (wire-chunked 127+33 mL) finishes in ~2 minutes with plush body at 1:14.
     notes: Ideal weekday time-saver for medium/medium-light daily drivers; grind finer (50–52) and raise to 93°C for very light beans.

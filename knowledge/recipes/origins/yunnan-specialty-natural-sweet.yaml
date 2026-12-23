@@ -1,6 +1,7 @@
 schema_version: 1
 id: recipe-yunnan-specialty-natural-sweet
 name: 云南精品日晒 / 厌氧 · 热带果甜干净四段式
+method_name: 四段干净降温
 device: xbloom-studio
 dripper: omni
 dose_g: 15
@@ -65,6 +66,7 @@ notes: 适用于云南保山/普洱/孟连精品日晒、水洗蜜或厌氧发�
 i18n:
   en:
     name: Yunnan Specialty Natural/Anaerobic · Clean Tropical Sweet
+    method_name: 4-Pour Clean Taper
     target_profile: Ripe mango, brown sugar, and plum sweetness with minimal herbal/woody tail bitterness
     rationale: Coarser 59 grind and a 90→87°C tail taper highlight Yunnan's signature fruit sweetness while keeping late-stage herbal notes in check.
     notes: Tailored for Baoshan/Pu'er specialty natural and anaerobic lots; raise temp +2°C and grind 3 steps finer for light washed Typica.

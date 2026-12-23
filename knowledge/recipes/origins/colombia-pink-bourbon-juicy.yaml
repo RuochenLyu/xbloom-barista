@@ -1,6 +1,7 @@
 schema_version: 1
 id: recipe-colombia-pink-bourbon-juicy
 name: 哥伦比亚粉红波旁 · 柑橘焦糖平衡型
+method_name: 四段均衡降温
 device: xbloom-studio
 dripper: omni
 dose_g: 16
@@ -64,6 +65,7 @@ notes: 适用于哥伦比亚慧兰/考卡水洗或蜜处理粉红波旁、卡杜
 i18n:
   en:
     name: Colombia Pink Bourbon · Juicy Citrus & Caramel
+    method_name: 4-Pour Balanced
     target_profile: Pink grapefruit, sweet orange, caramel sweetness, and plush juicy mouthfeel
     rationale: 16 g at 1:15 (240 mL) with a 3x bloom (48 mL) and 90–92°C taper highlights Pink Bourbon's trademark sweetness and crisp citrus lift.
     notes: Great for washed or honey Colombian Pink Bourbon and sweet Latin American specialty lots.

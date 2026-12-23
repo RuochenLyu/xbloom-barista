@@ -1,0 +1,64 @@
+schema_version: 1
+id: recipe-rao-two-pour-22g
+name: Rao 大粉量两段主注水 · 22g（适配）
+method_name: Rao 两段高萃
+device: xbloom-studio
+dripper: other
+dose_g: 22
+ratio: 16.5
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 56
+  rpm: 90
+pours:
+  - label: bloom
+    volume_ml: 67
+    temperature: 95
+    flow_ml_s: 3.2
+    pattern: spiral
+    pause_s: 26
+    agitate_before: false
+    agitate_after: false
+  - label: main-pour-1
+    volume_ml: 148
+    temperature: 95
+    flow_ml_s: 3.4
+    pattern: spiral
+    pause_s: 20
+    agitate_before: false
+    agitate_after: false
+  - label: main-pour-2
+    volume_ml: 148
+    temperature: 95
+    flow_ml_s: 3.4
+    pattern: spiral
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - rao
+  - large-dose
+  - two-pour
+  - high-extraction
+  - v60
+  - light
+  - light-medium
+  - washed
+  - other
+  - hot
+provenance:
+  source: curated
+  author: xbloom-barista (inspired by Scott Rao)
+  method: rao-two-pour-v60
+  verified_on_hardware: false
+  target_profile: 高粉床保温、甜感饱满且萃取均匀的大杯手冲（约 363 mL）
+  rationale: 22 g 粉搭配 1:16.5（363 mL）与仅两段 148 mL 大主注，维持高液面热能与稳定穿透，适合 02 号 V60 冲煮单人大杯或双人小杯。
+notes: xBloom Studio 适配思路（非原版还原）：需 02 号以上第三方大滤杯，两段 148 mL 会自动分块下发；如需还原经典 Rao Spin，可在闷蒸与末段注水后轻晃滤杯。
+i18n:
+  en:
+    name: Rao Large-Dose Two-Pour · 22g (Adapted)
+    method_name: Rao Two-Pour 22g
+    target_profile: Even, sweet, high-extraction large mug (~363 mL) backed by strong slurry thermal mass
+    rationale: Uses 22 g at 1:16.5 (363 mL) with just two generous 148 mL main pours at 95°C to keep slurry temperature high and extraction uniform.
+    notes: "xBloom Studio adaptation (not a literal reproduction): requires a size 02+ third-party dripper; the 148 mL pours chunk automatically on wire, and a manual swirl can be added after bloom and final pour."

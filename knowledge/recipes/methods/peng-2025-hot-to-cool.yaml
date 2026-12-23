@@ -1,0 +1,66 @@
+schema_version: 1
+id: recipe-peng-2025-hot-to-cool
+name: 彭近洋 2025 冠军思路 · 高低温三段
+method_name: 高低温三段
+device: xbloom-studio
+dripper: omni
+dose_g: 15
+ratio: 14.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 60
+  rpm: 90
+pours:
+  - label: hot-bloom
+    volume_ml: 30
+    temperature: 95
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 21
+    agitate_before: false
+    agitate_after: false
+  - label: hot-aroma-extract
+    volume_ml: 90
+    temperature: 95
+    flow_ml_s: 3.1
+    pattern: spiral
+    pause_s: 14
+    agitate_before: false
+    agitate_after: false
+  - label: cool-sweet-finish
+    volume_ml: 90
+    temperature: 80
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - wbrc-2025
+  - george-peng
+  - multi-temp
+  - hot-to-cool
+  - sweet
+  - 1-14
+  - three-pour
+  - light
+  - natural
+  - geisha
+  - omni
+  - hot
+provenance:
+  source: curated
+  author: xbloom-barista (inspired by George Jinyang Peng, 2025 WBrC)
+  method: wbrc-2025-hot-to-cool
+  verified_on_hardware: false
+  target_profile: 前段高香明亮、后段骤降 15°C 锁住浓郁果甜且几乎无涩尾的 1:14 饱满杯
+  rationale: 发挥 xBloom Studio 即时加热跨温优势：前两段 95°C 迅速打开花香与果酸，最后 43% 水量（90 mL）直降 80°C 轻柔收尾，截断尾段苦涩化合物。
+notes: xBloom Studio 适配思路（非原版还原）：原版使用 96°C、SOLO 滤杯、Melodrip 与多焙度拼配日晒瑰夏；本方案调整至机器 95°C 上限并适配 Omni 滤杯。
+i18n:
+  en:
+    name: George Peng 2025 Inspired · Hot-to-Cool 3-Pour
+    method_name: Hot-to-Cool 3-Pour
+    target_profile: Fragrant, fruit-forward 1:14 cup where a 15°C finish drop locks in sweetness without astringency
+    rationale: Leverages xBloom Studio's instant heater to extract aromatics hot at 95°C for the first 120 mL, then drops straight to 80°C for the final 90 mL to cut bitter tail extraction.
+    notes: xBloom Studio adaptation (not a literal reproduction of the 2025 WBrC routine, which used 96°C, SOLO dripper, Melodrip, and a multi-roast natural Geisha blend).

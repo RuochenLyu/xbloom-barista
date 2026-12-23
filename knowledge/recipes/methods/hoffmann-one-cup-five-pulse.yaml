@@ -1,0 +1,80 @@
+schema_version: 1
+id: recipe-hoffmann-one-cup-five-pulse
+name: Hoffmann 单杯五脉冲 · 恒温清澈版（适配）
+method_name: Hoffmann 五脉冲
+device: xbloom-studio
+dripper: other
+dose_g: 15
+ratio: 16.6
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 50
+  rpm: 90
+pours:
+  - label: bloom
+    volume_ml: 50
+    temperature: 95
+    flow_ml_s: 3.0
+    pattern: spiral
+    pause_s: 31
+    agitate_before: false
+    agitate_after: false
+  - label: pulse-2
+    volume_ml: 50
+    temperature: 95
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 10
+    agitate_before: false
+    agitate_after: false
+  - label: pulse-3
+    volume_ml: 50
+    temperature: 95
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 10
+    agitate_before: false
+    agitate_after: false
+  - label: pulse-4
+    volume_ml: 50
+    temperature: 95
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 10
+    agitate_before: false
+    agitate_after: false
+  - label: final-pulse
+    volume_ml: 49
+    temperature: 95
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - hoffmann
+  - v60
+  - five-pour
+  - pulse
+  - high-temp
+  - clarity
+  - light
+  - washed
+  - other
+  - hot
+provenance:
+  source: curated
+  author: xbloom-barista (inspired by James Hoffmann)
+  method: hoffmann-1-cup-v60
+  verified_on_hardware: false
+  target_profile: 高萃取率、清澈明亮、尾韵干爽的经典 V60 单杯五脉冲风味
+  rationale: 全程 95°C 恒定高温搭配 50+50+50+50+49 = 249 mL（满足固件 float32 提交门）与 10 秒短间隔脉冲，让浅烘水洗豆在锥形滤杯中保持稳定热能与均匀萃取。
+notes: xBloom Studio 适配思路（非原版还原）：原版使用沸水与手摇，本方案改用 95°C 上限并关闭第三方滤杯震动，如需还原手摇可在闷蒸与末段后轻晃滤杯。
+i18n:
+  en:
+    name: Hoffmann 1-Cup Five Pulse · High-Temp Clarity (Adapted)
+    method_name: Hoffmann 5-Pulse
+    target_profile: High-extraction, crisp, and clean V60 single-cup profile with lively acidity
+    rationale: Constant 95°C thermal energy across five tight pulses (50+50+50+50+49 = 249 mL to satisfy the firmware float32 commit gate) with 10 s pauses keeps extraction high and even.
+    notes: xBloom Studio adaptation (not a literal reproduction of the original boiling-water manual swirl); vibration stays off for third-party drippers — swirl gently by hand if desired.

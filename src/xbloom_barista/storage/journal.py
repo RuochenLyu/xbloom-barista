@@ -65,6 +65,7 @@ class JournalStore:
             self.config.recipes_dir,
             self.config.brews_dir,
             self.config.telemetry_dir,
+            self.config.cards_dir,
         ):
             d.mkdir(parents=True, exist_ok=True)
 
@@ -170,6 +171,36 @@ class JournalStore:
         for path in sorted(self.config.beans_dir.glob("*.yaml")):
             beans.append(Bean.model_validate(self._read_yaml(path)))
         return beans
+
+    def find_matching_bean(
+        self,
+        *,
+        name: str,
+        roaster: str | None = None,
+        roast_date: Any = None,
+    ) -> Bean | None:
+        """Find an existing bean by normalized (name, roaster, roast_date) for deduplication."""
+        target_name = " ".join(name.strip().lower().split())
+        target_roaster = " ".join(roaster.strip().lower().split()) if roaster else None
+        target_date = (
+            roast_date.isoformat()
+            if hasattr(roast_date, "isoformat")
+            else (str(roast_date) if roast_date else None)
+        )
+        for existing in self.list_beans():
+            ex_name = " ".join(existing.name.strip().lower().split())
+            if ex_name != target_name:
+                continue
+            ex_roaster = (
+                " ".join(existing.roaster.strip().lower().split()) if existing.roaster else None
+            )
+            if target_roaster and ex_roaster and target_roaster != ex_roaster:
+                continue
+            ex_date = existing.roast_date.isoformat() if existing.roast_date else None
+            if target_date and ex_date and target_date != ex_date:
+                continue
+            return existing
+        return None
 
     def _index_bean(self, bean: Bean, path: Path) -> None:
         with self._connect() as conn:
@@ -381,8 +412,93 @@ class JournalStore:
         path = self._safe_path(self.config.telemetry_dir, f"{safe_id}.jsonl")
         with path.open("a", encoding="utf-8") as fh:
             for ev in events:
-                fh.write(json.dumps(ev, ensure_ascii=False) + "\n")
+                sanitized = dict(ev)
+                sanitized.pop("serial", None)
+                fh.write(json.dumps(sanitized, ensure_ascii=False) + "\n")
         return path
+
+    def read_telemetry(self, brew_id: str) -> list[dict[str, Any]]:
+        safe_id = _validate_safe_id(brew_id, "brew_id")
+        path = self._safe_path(self.config.telemetry_dir, f"{safe_id}.jsonl")
+        if not path.is_file():
+            return []
+        events: list[dict[str, Any]] = []
+        for line in path.read_text(encoding="utf-8").splitlines():
+            stripped = line.strip()
+            if not stripped:
+                continue
+            with contextlib.suppress(json.JSONDecodeError):
+                obj = json.loads(stripped)
+                if isinstance(obj, dict):
+                    obj.pop("serial", None)
+                    events.append(obj)
+        return events
+
+    def card_paths(self, brew_id: str) -> tuple[Path, Path]:
+        safe_id = _validate_safe_id(brew_id, "brew_id")
+        self.config.cards_dir.mkdir(parents=True, exist_ok=True)
+        return (
+            self._safe_path(self.config.cards_dir, f"{safe_id}.svg"),
+            self._safe_path(self.config.cards_dir, f"{safe_id}.png"),
+        )
+
+    def find_active_or_uncertain_brew(
+        self,
+        *,
+        within_s: float = 900.0,
+        simulated: bool | None = None,
+    ) -> BrewRecord | None:
+        """Return any recent started brew that is still brewing/paused or has uncertain outcome."""
+        now = datetime.now(UTC)
+        for rec in self.list_brews(include_simulated=True, limit=40):
+            if simulated is not None and rec.execution.simulated != simulated:
+                continue
+            if not rec.execution.start_command_sent:
+                continue
+            if rec.execution.status not in ("brewing", "paused", "unknown"):
+                continue
+            created = rec.created_at
+            if created.tzinfo is None:
+                created = created.replace(tzinfo=UTC)
+            age_s = (now - created).total_seconds()
+            if 0.0 <= age_s <= within_s:
+                return rec
+        return None
+
+    def find_recent_started_brew(
+        self,
+        recipe_hash: str,
+        *,
+        bean_id: str | None = None,
+        within_s: float = 900.0,
+        simulated: bool | None = None,
+        include_active_or_uncertain: bool = True,
+    ) -> BrewRecord | None:
+        """Return a blocking recent started brew (active/unknown globally, or recent completed match)."""
+        if include_active_or_uncertain:
+            active = self.find_active_or_uncertain_brew(within_s=within_s, simulated=simulated)
+            if active is not None:
+                return active
+
+        now = datetime.now(UTC)
+        for rec in self.list_brews(include_simulated=True, limit=40):
+            if simulated is not None and rec.execution.simulated != simulated:
+                continue
+            if not rec.execution.start_command_sent:
+                continue
+            if rec.execution.status != "completed":
+                continue
+            if rec.recipe_hash != recipe_hash:
+                continue
+            if bean_id is not None and rec.bean_id is not None and rec.bean_id != bean_id:
+                continue
+            created = rec.created_at
+            if created.tzinfo is None:
+                created = created.replace(tzinfo=UTC)
+            age_s = (now - created).total_seconds()
+            if 0.0 <= age_s <= within_s:
+                return rec
+        return None
 
     def reindex(self) -> dict[str, int]:
         """Atomically rebuild the SQLite index from canonical YAML files in XBAR_HOME.

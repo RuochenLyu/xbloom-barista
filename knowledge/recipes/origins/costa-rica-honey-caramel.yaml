@@ -1,6 +1,7 @@
 schema_version: 1
 id: recipe-costa-rica-honey-caramel
 name: 哥斯达黎加红 / 黑蜜处理 · 焦糖坚果四段式
+method_name: 四段蜜感降温
 device: xbloom-studio
 dripper: omni
 dose_g: 15
@@ -65,6 +66,7 @@ notes: 适用于哥斯达黎加塔拉珠（音乐家系列等）、危地马拉�
 i18n:
   en:
     name: Costa Rica Red/Black Honey · Caramel & Stone Fruit 4-Pour
+    method_name: 4-Pour Honey Taper
     target_profile: Rich caramel, dried apricot, toasted almond sweetness, and creamy medium body
     rationale: Mucilage-rich honey lots extract sweetly at 1:15 (225 mL) with 80 RPM and a 91→88°C taper that prevents syrupy muddiness.
     notes: Great for Costa Rica Tarrazu red/black honey and sweet Central American medium-light coffees.

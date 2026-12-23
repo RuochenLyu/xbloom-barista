@@ -24,6 +24,9 @@ class BrewState(StrEnum):
     IDLE = "IDLE"
     LOADING = "LOADING"
     ARMED = "ARMED"
+    HELD_UNKNOWN = (
+        "HELD_UNKNOWN"  # Cold-connected machine at ui_state/activity 31 (armed or paused)
+    )
     REJECTED = "REJECTED"
     BREWING = "BREWING"
     PAUSED = "PAUSED"
@@ -58,6 +61,8 @@ class DeviceSafetyState:
     serial: str | None = None
     model: str | None = None
     grind_size_current: int | None = None
+    ui_state: int | None = None
+    held_31_seen: bool = False
     activity: int | None = None
     fault_code: int | None = None
     last_machine_info: MachineInfoSnapshot | None = None
@@ -73,7 +78,9 @@ class DeviceSafetyState:
             self.model = snap.model
         if snap.firmware_version:
             self.firmware_version = snap.firmware_version
-        if snap.mode is not None:
+        if snap.mode == "unknown":
+            self.mode = None
+        elif snap.mode is not None:
             self.mode = snap.mode
         if snap.water_enough is not None:
             self.water_enough = snap.water_enough
@@ -81,12 +88,49 @@ class DeviceSafetyState:
             self.water_source = snap.water_source
         if snap.grind_size_current is not None:
             self.grind_size_current = snap.grind_size_current
+        if snap.ui_state is not None:
+            self.ui_state = snap.ui_state
 
-        # Only promote UNKNOWN -> IDLE when machine info is valid and no busy/fault state is active
+        # Busy ui_state (e.g. 16, 30, 34, 35, 36) on cold connect must NEVER become IDLE
+        if snap.ui_state in spec.ACTIVITY_BUSY_CODES:
+            if not (snap.ui_state == 36 and self.brew == BrewState.COMPLETED):
+                self.brew = BrewState.BREWING
+            return
+
+        # Interpret ui_state=31 (0x1f: held waiting for knob or paused) contextually
+        if snap.ui_state == spec.ACTIVITY_HELD_CODE:
+            self.held_31_seen = True
+            if self.brew in (BrewState.UNKNOWN, BrewState.IDLE):
+                self.brew = BrewState.HELD_UNKNOWN
+            return
+
+        # Returning to home screen (1=pro home, 65=auto home, 0=init) clears ARMED/HELD/PAUSED
+        if snap.ui_state in spec.ACTIVITY_IDLE_CODES:
+            self.held_31_seen = False
+            if (
+                self.brew
+                in (BrewState.UNKNOWN, BrewState.ARMED, BrewState.HELD_UNKNOWN, BrewState.PAUSED)
+                and self.fault_code is None
+                and (
+                    self.activity is None
+                    or self.activity in spec.ACTIVITY_IDLE_CODES
+                    or self.activity in spec.ACTIVITY_WAKE_CODES
+                )
+                and (self.serial or self.firmware_version or self.mode is not None)
+            ):
+                self.brew = BrewState.IDLE
+            return
+
+        # Fallback ONLY when ui_state is absent or wake-only (29); unknown codes stay UNKNOWN
         if (
-            self.brew == BrewState.UNKNOWN
+            (snap.ui_state is None or snap.ui_state in spec.ACTIVITY_WAKE_CODES)
+            and self.brew == BrewState.UNKNOWN
             and self.fault_code is None
-            and (self.activity is None or self.activity in spec.ACTIVITY_IDLE_CODES)
+            and (
+                self.activity is None
+                or self.activity in spec.ACTIVITY_IDLE_CODES
+                or self.activity in spec.ACTIVITY_WAKE_CODES
+            )
             and (self.serial or self.firmware_version or self.mode is not None)
         ):
             self.brew = BrewState.IDLE
@@ -94,12 +138,36 @@ class DeviceSafetyState:
     def apply_activity(self, activity_code: int) -> None:
         self.activity = activity_code
         if activity_code in spec.ACTIVITY_BUSY_CODES:
+            # Activity 36 can trail 40512 ENJOY as brew-done; don't regress COMPLETED -> BREWING
+            if activity_code == 36 and self.brew == BrewState.COMPLETED:
+                return
             self.brew = BrewState.BREWING
+        elif activity_code == spec.ACTIVITY_HELD_CODE:
+            self.held_31_seen = True
+            if self.brew == BrewState.LOADING:
+                # 8001/8004 entered armed screen; keep LOADING until ACK + readback promotes to ARMED
+                return
+            if self.brew == BrewState.ARMED:
+                return
+            if self.brew in (BrewState.BREWING, BrewState.PAUSED):
+                self.brew = BrewState.PAUSED
+            else:
+                self.brew = BrewState.HELD_UNKNOWN
         elif activity_code in spec.ACTIVITY_PAUSED_CODES:
             self.brew = BrewState.PAUSED
         elif activity_code in spec.ACTIVITY_IDLE_CODES:
-            if self.brew == BrewState.UNKNOWN:
+            self.held_31_seen = False
+            if self.brew in (
+                BrewState.UNKNOWN,
+                BrewState.ARMED,
+                BrewState.HELD_UNKNOWN,
+                BrewState.PAUSED,
+            ):
                 self.brew = BrewState.IDLE
+        elif activity_code in spec.ACTIVITY_WAKE_CODES:
+            # Benign session-start notification (29) emitted right after 8100 handshake;
+            # keep existing IDLE / LOADING / ARMED / HELD_UNKNOWN state intact.
+            pass
         else:
             # Conservative: unrecognized non-idle activity puts safety state into UNKNOWN
             if self.brew not in (BrewState.BREWING, BrewState.PAUSED):
@@ -123,17 +191,50 @@ class DeviceSafetyState:
                 exit_code=ExitCode.DEVICE_REFUSED,
                 details={"fault_code": self.fault_code},
             )
-        if self.brew in (BrewState.BREWING, BrewState.PAUSED, BrewState.LOADING):
+        if self.brew in (
+            BrewState.BREWING,
+            BrewState.PAUSED,
+            BrewState.LOADING,
+            BrewState.ARMED,
+            BrewState.HELD_UNKNOWN,
+        ):
             raise XBarError(
                 ErrorCode.E_DEVICE_BUSY,
                 f"Cannot switch mode while machine brew state is '{self.brew.value}'.",
                 exit_code=ExitCode.SAFETY_REJECTED,
+                hint="Run `xbar brew cancel` or clear the current screen on xBloom Studio first.",
             )
-        if self.last_machine_info is None or self.brew == BrewState.UNKNOWN:
+        if self.last_machine_info is None:
             raise XBarError(
                 ErrorCode.E_SAFETY_POLICY,
-                "Refusing to switch mode while machine state is UNKNOWN (no verified MachineInfo).",
+                "Refusing to switch mode: no verified MachineInfo (40521) received yet.",
                 exit_code=ExitCode.STATE_UNKNOWN,
+                retryable=True,
+                details={
+                    "has_machine_info": False,
+                    "brew_state": self.brew.value,
+                    "ui_state": self.ui_state,
+                    "activity": self.activity,
+                    "mode": self.mode,
+                },
+            )
+        if self.brew == BrewState.UNKNOWN:
+            raise XBarError(
+                ErrorCode.E_SAFETY_POLICY,
+                (
+                    "Refusing to switch mode while machine state is UNKNOWN "
+                    f"(ui_state={self.ui_state}, activity={self.activity}, mode={self.mode})."
+                ),
+                exit_code=ExitCode.STATE_UNKNOWN,
+                hint="Wait a moment for xBloom Studio to settle on the home screen, then retry.",
+                retryable=True,
+                details={
+                    "has_machine_info": True,
+                    "brew_state": self.brew.value,
+                    "ui_state": self.ui_state,
+                    "activity": self.activity,
+                    "mode": self.mode,
+                },
             )
 
     def assert_can_load(
@@ -158,24 +259,83 @@ class DeviceSafetyState:
                 details={"fault_code": self.fault_code},
             )
         busy_states = (
-            (BrewState.BREWING, BrewState.PAUSED)
+            (BrewState.BREWING, BrewState.PAUSED, BrewState.HELD_UNKNOWN)
             if allow_loading_state
-            else (BrewState.BREWING, BrewState.PAUSED, BrewState.LOADING)
+            else (
+                BrewState.BREWING,
+                BrewState.PAUSED,
+                BrewState.LOADING,
+                BrewState.ARMED,
+                BrewState.HELD_UNKNOWN,
+            )
         )
         if self.brew in busy_states or (
             self.activity is not None and self.activity in spec.ACTIVITY_BUSY_CODES
         ):
+            if self.brew == BrewState.HELD_UNKNOWN:
+                hint = (
+                    "Machine is at ui_state=31 (armed recipe or mid-brew pause); "
+                    "check the xBloom Studio screen first, and only run `xbar brew cancel` once confirmed."
+                )
+            elif self.brew == BrewState.ARMED:
+                hint = (
+                    "Machine already has an armed recipe; confirm on screen or run `xbar brew cancel` "
+                    "before loading a different recipe."
+                )
+            elif self.ui_state == 36:
+                hint = (
+                    "Machine is on the brew-finished screen (ui_state=36). Confirm the previous cup "
+                    "is done and press the dial on xBloom Studio to return to the home screen before "
+                    "starting the next cup (do NOT auto-cancel)."
+                )
+            else:
+                hint = (
+                    "A brew is currently active or paused; wait for it to finish — "
+                    "do NOT cancel an active brew automatically."
+                )
             raise XBarError(
                 ErrorCode.E_DEVICE_BUSY,
-                f"Cannot load recipe while machine brew state is '{self.brew.value}' (activity={self.activity}).",
+                f"Cannot load recipe while machine brew state is '{self.brew.value}' (activity={self.activity}, ui_state={self.ui_state}).",
                 exit_code=ExitCode.SAFETY_REJECTED,
-                details={"brew_state": self.brew.value, "activity": self.activity},
+                hint=hint,
+                details={
+                    "brew_state": self.brew.value,
+                    "activity": self.activity,
+                    "ui_state": self.ui_state,
+                },
             )
-        if self.last_machine_info is None or self.brew == BrewState.UNKNOWN:
+        if self.last_machine_info is None:
             raise XBarError(
                 ErrorCode.E_SAFETY_POLICY,
-                "Refusing to load recipe while machine state is UNKNOWN (no verified MachineInfo).",
+                "Refusing to load recipe: no verified MachineInfo (40521) received yet.",
                 exit_code=ExitCode.STATE_UNKNOWN,
+                hint="Verify xBloom Studio is awake and responsive, then retry.",
+                retryable=True,
+                details={
+                    "has_machine_info": False,
+                    "brew_state": self.brew.value,
+                    "ui_state": self.ui_state,
+                    "activity": self.activity,
+                    "mode": self.mode,
+                },
+            )
+        if self.brew == BrewState.UNKNOWN:
+            raise XBarError(
+                ErrorCode.E_SAFETY_POLICY,
+                (
+                    "Refusing to load recipe while machine state is UNKNOWN "
+                    f"(ui_state={self.ui_state}, activity={self.activity}, mode={self.mode})."
+                ),
+                exit_code=ExitCode.STATE_UNKNOWN,
+                hint="Verify xBloom Studio has returned to the home screen, then retry.",
+                retryable=True,
+                details={
+                    "has_machine_info": True,
+                    "brew_state": self.brew.value,
+                    "ui_state": self.ui_state,
+                    "activity": self.activity,
+                    "mode": self.mode,
+                },
             )
         if self.water_enough is False:
             raise XBarError(
@@ -229,5 +389,10 @@ class DeviceSafetyState:
     def on_disconnect(self) -> None:
         """Disconnect does NOT imply brew stopped; business state becomes UNKNOWN."""
         self.link = LinkState.DISCONNECTED
-        if self.brew in (BrewState.BREWING, BrewState.ARMED, BrewState.LOADING):
+        if self.brew in (
+            BrewState.BREWING,
+            BrewState.ARMED,
+            BrewState.HELD_UNKNOWN,
+            BrewState.LOADING,
+        ):
             self.brew = BrewState.UNKNOWN

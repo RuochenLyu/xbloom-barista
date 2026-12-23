@@ -1,0 +1,72 @@
+schema_version: 1
+id: recipe-april-two-stage-12g
+name: April 环心交替小粉量 · 12g（适配）
+method_name: April 环心小杯
+device: xbloom-studio
+dripper: omni
+dose_g: 12
+ratio: 16.7
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 52
+  rpm: 90
+pours:
+  - label: stage-1-circle
+    volume_ml: 50
+    temperature: 92
+    flow_ml_s: 3.5
+    pattern: circular
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+  - label: stage-1-center
+    volume_ml: 50
+    temperature: 92
+    flow_ml_s: 3.5
+    pattern: center
+    pause_s: 16
+    agitate_before: false
+    agitate_after: false
+  - label: stage-2-circle
+    volume_ml: 50
+    temperature: 92
+    flow_ml_s: 3.5
+    pattern: circular
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+  - label: stage-2-center
+    volume_ml: 50
+    temperature: 92
+    flow_ml_s: 3.5
+    pattern: center
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - april
+  - patrik-rolf
+  - small-dose
+  - flat-bottom
+  - 12g
+  - light
+  - light-medium
+  - washed
+  - omni
+  - hot
+provenance:
+  source: curated
+  author: xbloom-barista (inspired by Patrik Rolf / April Coffee)
+  method: april-circle-center
+  verified_on_hardware: false
+  target_profile: 干净、明亮、酸甜轻盈的北欧平底小杯（12 g / 200 mL）
+  rationale: 借鉴 April 平底滤杯「外圈润湿 + 中心穿透」的两轮 100 mL 结构，利用 Omni 平底与最高 3.5 mL/s 流速实现清爽低负担的 12 g 小杯日常冲煮。
+notes: xBloom Studio 适配思路（非原版还原）：原版手动 5 秒注完 50 g 冲击力更强，机器最高流速 3.5 mL/s 约需 14 秒；适合想喝小杯或节省精品高价豆时使用。
+i18n:
+  en:
+    name: April Circle-Center Small Dose · 12g (Adapted)
+    method_name: April 12g Small Cup
+    target_profile: Crisp, light, Scandinavian-style flat-bottom small cup (12 g / 200 mL)
+    rationale: Mirrors April Coffee's circle-then-center flat-bottom rhythm across two 100 mL waves at 92°C and 3.5 mL/s for an effortless small-dose daily brew.
+    notes: "xBloom Studio adaptation (not a literal reproduction): manual pours hit 50 g in ~5 s whereas the machine's 3.5 mL/s ceiling takes ~14 s; great for small cups or precious micro-lots."

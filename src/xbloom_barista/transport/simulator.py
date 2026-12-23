@@ -83,6 +83,9 @@ class SimTransport:
             "complete-on-watch",
             "fault-active",
             "partial-preset-fail",
+            "refuse-start",
+            "abort-on-start",
+            "stall-on-start",
         }
         if self.scenario in known_fault_scenarios:
             self.faults.add(self.scenario)
@@ -224,7 +227,17 @@ class SimTransport:
         if not self.state.handshaked:
             return
 
-        if pf.opcode in spec.FORBIDDEN_START_OPCODES:
+        if pf.opcode == spec.CMD_EXECUTE:
+            if self.state.armed_recipe_blob is None or "refuse-start" in self.faults:
+                await self._send_frame(self._build_refusal_frame(pf.opcode, refusal_code=256))
+                return
+            self.state.start_opcode_received = True
+            self.state.hot_water_dispensed = True
+            await self._send_frame(self._build_ack_frame(pf.opcode))
+            await self._emit_simulated_brew_run()
+            return
+
+        if pf.opcode in spec.PERMANENTLY_FORBIDDEN_OPCODES:
             self.state.start_opcode_received = True
             self.state.hot_water_dispensed = True
             await self._send_frame(self._build_ack_frame(pf.opcode))
@@ -315,7 +328,7 @@ class SimTransport:
                 await self._send_frame(
                     inspector.build_inbound_frame(
                         spec.NOTIFY_WATER_VOLUME,
-                        struct.pack("<f", float(decoded["wire_total_ml"])),
+                        struct.pack("<f", float(decoded["wire_total_ml"]) * 1000.0),
                     )
                 )
                 await self._send_frame(
@@ -338,6 +351,61 @@ class SimTransport:
 
     def _build_ack_frame(self, opcode: int) -> bytes:
         return inspector.build_inbound_frame(opcode, b"\x00\x00\x00\x00")
+
+    async def _emit_simulated_brew_run(self) -> None:
+        """Emit realistic simulated brew progression telemetry after CMD_EXECUTE (8002)."""
+        blob = self.state.armed_recipe_blob
+        pours: list[dict[str, int]] = []
+        grinder_byte = 0
+        if blob is not None:
+            try:
+                decoded = inspector.decode_recipe_blob(blob)
+                pours = decoded["pours"]
+                grinder_byte = int(decoded["grinder_byte"])
+            except Exception:
+                pours = []
+
+        await self._send_frame(inspector.build_inbound_frame(40502, b"\x00\x00\x00\x00"))
+        await self._send_frame(
+            inspector.build_inbound_frame(
+                spec.NOTIFY_MACHINE_ACTIVITY,
+                struct.pack("<I", 34 if grinder_byte > 0 else 35),
+            )
+        )
+        if "stall-on-start" in self.faults:
+            return
+        await self._send_frame(
+            inspector.build_inbound_frame(spec.NOTIFY_MACHINE_ACTIVITY, struct.pack("<I", 16))
+        )
+
+        cum_ml = 0.0
+        for idx, pour in enumerate(pours, start=1):
+            await self._send_frame(
+                inspector.build_inbound_frame(spec.NOTIFY_BLOOM, struct.pack("<I", idx))
+            )
+            step_ml = float(pour["volume_ml"])
+            if "abort-on-start" in self.faults and idx > max(1, len(pours) // 2):
+                await self._send_frame(
+                    inspector.build_inbound_frame(spec.NOTIFY_BREW_ABANDONED, b"\x00\x00\x00\x00")
+                )
+                return
+            for frac in (0.5, 1.0):
+                val = cum_ml + step_ml * frac
+                await self._send_frame(
+                    inspector.build_inbound_frame(
+                        spec.NOTIFY_WATER_VOLUME, struct.pack("<f", val * 1000.0)
+                    )
+                )
+                await self._send_frame(
+                    inspector.build_inbound_frame(
+                        spec.NOTIFY_WEIGHT_2, struct.pack("<f", max(0.0, val * 0.85))
+                    )
+                )
+            cum_ml += step_ml
+
+        await self._send_frame(
+            inspector.build_inbound_frame(spec.NOTIFY_ENJOY, b"\x00\x00\x00\x00")
+        )
 
     def _build_refusal_frame(self, opcode: int, refusal_code: int) -> bytes:
         payload = bytearray(16)

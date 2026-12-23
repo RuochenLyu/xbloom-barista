@@ -1,0 +1,69 @@
+schema_version: 1
+id: recipe-brazil-medium-dark-nutty-chocolate
+name: 巴西 / 中南美中深烘 · 坚果可可三段式
+method_name: 中深烘三段甜感
+device: xbloom-studio
+dripper: omni
+dose_g: 16
+ratio: 15.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 63
+  rpm: 80
+pours:
+  - label: gentle-bloom
+    volume_ml: 45
+    temperature: 88
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 30
+    agitate_before: false
+    agitate_after: false
+  - label: cocoa-core
+    volume_ml: 105
+    temperature: 87
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: nutty-finish
+    volume_ml: 90
+    temperature: 85
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - brazil
+  - guatemala
+  - colombia
+  - medium-dark
+  - medium
+  - natural
+  - pulped-natural
+  - chocolate
+  - nutty
+  - sweet
+  - body
+  - 1-15
+  - three-pour
+  - omni
+  - hot
+provenance:
+  source: curated
+  author: xbloom-barista
+  method: 1-15-medium-dark-three-pour
+  verified_on_hardware: false
+  target_profile: 烤榛果、牛奶巧克力、焦糖甜感与顺滑奶油质感，低酸零焦苦
+  rationale: 中深烘巴西/危地马拉豆溶解度高，88→85°C 中低温配合 63 格偏粗研磨和 16g/240mL（1:15）三段温和注水，完整提取坚果可可醇厚感而避免后段苦涩。
+notes: 适合巴西喜拉多/摩吉安娜、危地马拉中深烘及经典意式拼配拿来做日常手冲。
+i18n:
+  en:
+    name: Brazil & Latin Medium-Dark · Nutty Cocoa 3-Pour
+    method_name: Medium-Dark Sweet 3-Pour
+    target_profile: Toasted hazelnut, milk chocolate, caramel sweetness, and creamy body with low acidity
+    rationale: Soluble medium-dark Latin beans thrive at 88→85°C with grind 63 and three calm pours (45 + 105 + 90 = 240 mL at 1:15), highlighting cocoa sweetness without roasty bite.
+    notes: Daily go-to for Brazil Cerrado/Mogiana, medium-dark Guatemala, and classic filter-roast blends.

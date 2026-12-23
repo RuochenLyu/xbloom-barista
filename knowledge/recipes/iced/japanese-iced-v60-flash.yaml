@@ -1,6 +1,7 @@
 schema_version: 1
 id: recipe-japanese-iced-v60-flash
 name: V60 日式急冷冰手冲 · 柑橘清爽型（配 100g 冰）
+method_name: V60 日式急冷冰萃
 device: xbloom-studio
 dripper: other
 dose_g: 16
@@ -55,6 +56,7 @@ notes: 物理准备提醒：安装第三方 V60 滤杯（dripper=other），在�
 i18n:
   en:
     name: Japanese Flash Iced V60 · Crisp Citrus (Over 100g Ice)
+    method_name: Japanese Iced V60
     target_profile: Bright, aromatic flash-chilled iced coffee with locked-in citrus florals and balanced ~1:16.25 dilution
     rationale: Fast-draining V60 paired with fine 47 grind and 160 mL concentrated hot brew over 100 g pre-loaded ice yields a vibrant, non-watery iced cup.
     notes: Place V60 on the universal dock (dripper=other) and pre-load 100 g solid ice in the carafe before starting.

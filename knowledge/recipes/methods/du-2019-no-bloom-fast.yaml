@@ -1,0 +1,66 @@
+schema_version: 1
+id: recipe-du-2019-no-bloom-fast
+name: 杜嘉宁 2019 冠军思路 · 免闷蒸快冲
+method_name: 免闷蒸快冲三段
+device: xbloom-studio
+dripper: other
+dose_g: 16
+ratio: 15.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 54
+  rpm: 100
+pours:
+  - label: fast-wet
+    volume_ml: 60
+    temperature: 94
+    flow_ml_s: 3.5
+    pattern: spiral
+    pause_s: 1
+    agitate_before: false
+    agitate_after: false
+  - label: main-build
+    volume_ml: 80
+    temperature: 94
+    flow_ml_s: 3.5
+    pattern: spiral
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: brisk-finish
+    volume_ml: 100
+    temperature: 94
+    flow_ml_s: 3.5
+    pattern: spiral
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - wbrc-2019
+  - du-jianing
+  - no-bloom
+  - fast-brew
+  - origami
+  - v60
+  - 1-15
+  - light
+  - washed
+  - geisha
+  - other
+  - hot
+provenance:
+  source: curated
+  author: xbloom-barista (inspired by Du Jianing, 2019 WBrC)
+  method: wbrc-2019-no-bloom-fast
+  verified_on_hardware: false
+  target_profile: 紧凑活泼、香气直接爆发、几乎零尾韵杂味的快节奏高甜单品杯
+  rationale: 打破传统 30–45 秒闷蒸，以 1 秒极短停顿直接衔接 60 + 80 + 100 = 240 mL 连续高速注水（3.5 mL/s · 94°C），用高流速与短萃取时间突出前中段花果甜。
+notes: xBloom Studio 适配思路（非原版还原）：原版折纸滤杯手动流速约 4–6 g/s，机器最高流速为 3.5 mL/s；适合养豆充分（10 天以上）的浅烘水洗或瑰夏豆。
+i18n:
+  en:
+    name: Du Jianing 2019 Inspired · No-Bloom Fast 3-Pour
+    method_name: No-Bloom Fast 3-Pour
+    target_profile: Brisk, aromatic, and sweet single-origin cup with minimal astringent tail
+    rationale: Skips a traditional long bloom with a 1 s transition into 60 + 80 + 100 = 240 mL at 94°C and top 3.5 mL/s flow to capture front-loaded florals and fruit sweetness quickly.
+    notes: xBloom Studio adaptation (not a literal reproduction of the 2019 WBrC Origami routine, which poured at ~4–6 g/s vs the machine's 3.5 mL/s max); works best on well-rested (10d+) light roasts.

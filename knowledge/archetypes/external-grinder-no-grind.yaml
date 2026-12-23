@@ -1,6 +1,7 @@
 schema_version: 1
 id: archetype-external-grinder-no-grind
 name: 外置磨豆机 · 免研磨纯冲煮原型
+method_name: 免研磨四段降温
 device: xbloom-studio
 dripper: omni
 dose_g: 15
@@ -60,6 +61,7 @@ notes: 物理准备提醒：请先使用外置磨豆机磨好 15 g 咖啡粉并�
 i18n:
   en:
     name: External Grinder · Pour-Only (No-Grind)
+    method_name: No-Grind 4-Pour
     target_profile: Repeatable temperature and pour choreography tailored for externally ground coffee
     rationale: Disables the onboard grinder (emits BLE opcode 8004) so you can pair xBloom Studio's precision brewer with an external flat-burr or hand grinder.
     notes: Pre-grind 15 g externally and place the loaded dripper on the machine before confirming start.

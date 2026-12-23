@@ -1,6 +1,7 @@
 schema_version: 1
 id: archetype-anaerobic-controlled
 name: 厌氧 / 特殊处理 · 干净控萃型
+method_name: 三段低扰降温
 device: xbloom-studio
 dripper: omni
 dose_g: 15
@@ -53,6 +54,7 @@ notes: 适用于厌氧日晒、双重厌氧、热冲击、二氧化碳浸渍或�
 i18n:
   en:
     name: Anaerobic / Experimental · Clean Controlled
+    method_name: 3-Pour Low-Agitation
     target_profile: Expressive aromatics without boozy bitterness or dry fermented astringency
     rationale: High solubility anaerobic/co-fermented beans extract fast; 3 calm pours at 87–89°C and grind 60 keep the cup clean and sweet.
     notes: Starter for anaerobic natural, thermal shock, carbonic maceration, or yeast-inoculated lots.

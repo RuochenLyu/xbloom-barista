@@ -120,6 +120,9 @@ def scale_recipe(
             data["id"] = candidate_id
 
     target_approx = round(target_dose * target_ratio)
+    if recipe.ice_g is not None and target_dose != recipe.dose_g:
+        scaled_ice = round((recipe.ice_g * target_dose / recipe.dose_g) / 5.0) * 5
+        data["ice_g"] = max(10, min(300, int(scaled_ice)))
     orig_vols = [p["volume_ml"] for p in data["pours"]]
     # Pre-allocate within 1..240 mL per pour BEFORE constructing strict Recipe model
     allocated = allocate_pour_volumes(orig_vols, target_approx)

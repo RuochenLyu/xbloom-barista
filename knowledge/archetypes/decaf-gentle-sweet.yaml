@@ -1,6 +1,7 @@
 schema_version: 1
 id: archetype-decaf-gentle-sweet
 name: 低因豆 · 温和低涩甜感型
+method_name: 三段温和降温
 device: xbloom-studio
 dripper: omni
 dose_g: 15
@@ -53,6 +54,7 @@ notes: 适用于哥伦比亚甘蔗低因（EA Decaf）或瑞士水洗低因豆�
 i18n:
   en:
     name: Decaf · Gentle Sweet & Low-Astringency
+    method_name: 3-Pour Gentle Taper
     target_profile: Rounded caramel, cocoa, and soft fruit sweetness without clogging or woody astringency
     rationale: Decaffeinated beans are fragile, produce more fines, and over-extract quickly; coarser grind (62), 86–88°C, and 3 calm pours keep drawdown smooth.
     notes: Ideal starter for Colombian sugarcane (EA) or Swiss Water decaf coffees.

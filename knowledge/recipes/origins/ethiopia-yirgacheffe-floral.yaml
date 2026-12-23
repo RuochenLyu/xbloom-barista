@@ -1,6 +1,7 @@
 schema_version: 1
 id: recipe-ethiopia-yirgacheffe-floral
 name: 埃塞耶加雪菲水洗 · 茉莉白桃四段式
+method_name: 四段花香阶梯降温
 device: xbloom-studio
 dripper: omni
 dose_g: 15
@@ -62,6 +63,7 @@ notes: 推荐养豆 7–21 天的浅烘水洗埃塞（沃卡、科契尔、果�
 i18n:
   en:
     name: Ethiopia Yirgacheffe Washed · Jasmine & White Peach
+    method_name: 4-Pour Floral Taper
     target_profile: Expressive jasmine florals, bergamot, juicy white peach sweetness, and crisp black-tea finish
     rationale: High-altitude washed Ethiopian heirlooms benefit from 93°C early extraction and 100 RPM clarity, tapering to 91°C center pour for a clean finish.
     notes: Best for light-roast washed Yirgacheffe / Gedeb / Worka 7–21 days off roast; extend bloom pause_s to 45 s if under 5 days off roast.

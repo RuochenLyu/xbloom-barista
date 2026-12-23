@@ -1,21 +1,39 @@
-"""Device diagnostics, BLE session orchestration, arm-only brew loading, and 3-slot presets."""
+"""Device diagnostics, BLE session orchestration, arm-only brew loading, opt-in brew start, and 3-slot presets."""
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import fcntl
 import hashlib
 import importlib.util
+import json
+import os
 import platform
+import re
+import subprocess
 import sys
+import time
+import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from ..config import AppConfig, TransportKind, resolve_transport_name
-from ..device.session import DeviceSession, WatchSummary, device_mutex, resolve_lock_path
+from ..device.session import (
+    DeviceSession,
+    WatchSummary,
+    device_mutex,
+    resolve_lock_path,
+    resolve_stop_file,
+    resolve_stop_result_file,
+)
 from ..device.state_machine import BrewState
 from ..domain import spec
 from ..domain.errors import ErrorCode, ExitCode, XBarError
 from ..domain.models import (
+    Bean,
     BrewExecution,
     BrewRecord,
     CommandPlan,
@@ -36,6 +54,7 @@ from ..validation.validator import (
     parse_recipe_text,
     verify_slot_frame_matches_recipe,
 )
+from . import card_service, journal_service
 from .recipe_service import compile_from_raw
 
 
@@ -88,7 +107,12 @@ def run_doctor(
         "unverified_hardware_count": len(unverified),
         "notes": [
             t("doctor.note_default_sim", eff_lang),
-            t("doctor.note_no_remote_start", eff_lang),
+            t(
+                "doctor.note_remote_start_enabled"
+                if config.allow_remote_start
+                else "doctor.note_no_remote_start",
+                eff_lang,
+            ),
         ],
     }
 
@@ -185,6 +209,7 @@ async def get_device_info(
                     "water_enough": st.water_enough,
                     "water_source": st.water_source,
                     "grind_size_current": st.grind_size_current,
+                    "ui_state": st.ui_state,
                     "activity": st.activity,
                     "fault_code": st.fault_code,
                     "capabilities": transport.capabilities().__dict__,
@@ -257,7 +282,15 @@ async def watch_device_events(
             await session.close()
 
 
-def _next_step_message(*, simulated: bool, observed_state: BrewState, lang: Language) -> str:
+def _next_step_message(
+    *,
+    simulated: bool,
+    observed_state: BrewState,
+    lang: Language,
+    readback_status: str = "not_applicable",
+    grind_size: int = 0,
+    ratio_byte: int = 0,
+) -> str:
     if simulated:
         return t("brew.load.next_step_sim", lang)
     if observed_state == BrewState.COMPLETED:
@@ -267,6 +300,14 @@ def _next_step_message(*, simulated: bool, observed_state: BrewState, lang: Lang
     if observed_state in (BrewState.BREWING, BrewState.PAUSED):
         return t("brew.load.next_step_brewing", lang)
     if observed_state == BrewState.ARMED:
+        if readback_status in ("deferred", "inconclusive") and grind_size > 0:
+            ratio_disp = str(ratio_byte // 10) if ratio_byte % 10 == 0 else f"{ratio_byte / 10:.1f}"
+            return t(
+                "brew.load.next_step_screen_verify",
+                lang,
+                grind_size=grind_size,
+                ratio=ratio_disp,
+            )
         return t("brew.load.next_step", lang)
     return t("brew.load.next_step_unknown", lang)
 
@@ -314,6 +355,9 @@ async def load_recipe_to_device(
     record: BrewRecord | None = None
 
     with device_mutex(lock_path):
+        stop_file = resolve_stop_file(lock_path)
+        with contextlib.suppress(OSError):
+            stop_file.unlink()
         session = DeviceSession(
             transport,
             command_timeout_s=config.command_timeout_s,
@@ -373,6 +417,7 @@ async def load_recipe_to_device(
                             reported_water_ml=session.state.reported_water_ml,
                             raw_scale_g=session.state.last_scale_g,
                             start_command_sent=False,
+                            start_mode="manual",
                         ),
                     )
                     store.save_brew(record)
@@ -385,9 +430,12 @@ async def load_recipe_to_device(
                         }
                     )
 
-            # Optional live telemetry watch
+            # Optional live telemetry watch (polls stop_file so `brew stop` works while watching)
             if watch_s > 0:
-                watch_summary = await session.watch_events(duration_s=watch_s)
+                watch_summary = await session.watch_events(
+                    duration_s=watch_s,
+                    stop_file=stop_file,
+                )
                 if watch_summary.end_reason == "link_lost":
                     post_warnings.append(
                         {
@@ -401,12 +449,20 @@ async def load_recipe_to_device(
 
             # Snapshot final observed state BEFORE close() resets link/brew state
             observed_state = session.state.brew
+            final_ui_state = session.state.ui_state
             final_reported_water = session.state.reported_water_ml
             final_scale_g = session.state.last_scale_g
         finally:
             await session.close()
             for cw in session.close_warnings:
                 post_warnings.append({"code": "W_BLE_DISCONNECT", "message": cw})
+
+    brew_started = observed_state in (
+        BrewState.BREWING,
+        BrewState.PAUSED,
+        BrewState.COMPLETED,
+        BrewState.ABORTED,
+    )
 
     # Update brew record with final watch telemetry snapshot
     if save_journal and store is not None and record is not None and brew_id is not None:
@@ -416,8 +472,11 @@ async def load_recipe_to_device(
                 record.execution.reported_water_ml = final_reported_water
             if final_scale_g is not None:
                 record.execution.raw_scale_g = final_scale_g
-            if watch_s > 0 and watch_summary.actual_duration_s > 0:
-                record.execution.total_time_s = round(watch_summary.actual_duration_s)
+            if watch_s > 0:
+                if watch_summary.brew_duration_s is not None:
+                    record.execution.total_time_s = round(watch_summary.brew_duration_s)
+                elif watch_summary.actual_duration_s > 0 and brew_started:
+                    record.execution.total_time_s = round(watch_summary.actual_duration_s)
             store.save_brew(record)
             if watch_summary.events:
                 store.append_telemetry(brew_id, watch_summary.events)
@@ -430,12 +489,6 @@ async def load_recipe_to_device(
                 }
             )
 
-    brew_started = observed_state in (
-        BrewState.BREWING,
-        BrewState.PAUSED,
-        BrewState.COMPLETED,
-        BrewState.ABORTED,
-    )
     return (
         kind,
         transport.simulated,
@@ -453,6 +506,7 @@ async def load_recipe_to_device(
             "grind_size": recipe.grinder.size if recipe.grinder.enabled else 0,
             "readback_grind": outcome.readback_grind,
             "readback_status": outcome.readback_status,
+            "ui_state": final_ui_state,
             "commit_gate": "passed" if compiled.commit_gate_passed else "failed",
             "acknowledged_opcodes": outcome.acknowledged_opcodes,
             "start_command_sent": False,
@@ -467,6 +521,11 @@ async def load_recipe_to_device(
                 simulated=transport.simulated,
                 observed_state=observed_state,
                 lang=eff_lang,
+                readback_status=outcome.readback_status,
+                grind_size=recipe.grinder.size
+                if recipe.grinder.enabled and recipe.grinder.size
+                else 0,
+                ratio_byte=compiled.ratio_byte,
             ),
         },
     )
@@ -486,19 +545,1101 @@ def _brew_state_to_record_status(
     return mapping.get(state, "unknown")
 
 
+def _is_lock_held(lock_path: Path) -> bool:
+    """Non-blocking probe to check whether another xbar process holds the device lock."""
+    if not lock_path.exists():
+        return False
+    fh = lock_path.open("a+", encoding="utf-8")
+    try:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        fh.close()
+        return True
+    else:
+        with contextlib.suppress(Exception):
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+        fh.close()
+        return False
+
+
+def _is_pid_alive(pid: int | None) -> bool:
+    if pid is None or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def _system_boot_time_utc() -> datetime | None:
+    """Best-effort OS boot timestamp in UTC for detecting host-restarted interrupted brews."""
+    try:
+        if sys.platform == "darwin":
+            out = subprocess.run(
+                ["sysctl", "-n", "kern.boottime"],
+                capture_output=True,
+                text=True,
+                timeout=2,
+                check=False,
+            )
+            m = re.search(r"sec\s*=\s*(\d+)", out.stdout)
+            if m:
+                return datetime.fromtimestamp(int(m.group(1)), tz=UTC)
+        elif sys.platform.startswith("linux"):
+            stat_path = Path("/proc/stat")
+            if stat_path.is_file():
+                for line in stat_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+                    if line.startswith("btime "):
+                        return datetime.fromtimestamp(int(line.split()[1]), tz=UTC)
+    except Exception:
+        return None
+    return None
+
+
+def reconcile_stale_brew_record(
+    config: AppConfig,
+    store: JournalStore,
+    record: BrewRecord,
+    *,
+    boot_time: datetime | None = None,
+) -> BrewRecord:
+    """Reconcile a brew whose worker died (or whose host rebooted) into truthful state."""
+    eff_boot = boot_time if boot_time is not None else _system_boot_time_utc()
+    created = record.created_at
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=UTC)
+    restarted = eff_boot is not None and (eff_boot - created).total_seconds() > 1.0
+    restarted_during_brew = (
+        restarted
+        and eff_boot is not None
+        and (eff_boot - created).total_seconds() <= _expected_brew_window_s(record)
+        and not record.execution.error_message
+    )
+
+    changed = False
+    if record.execution.status in ("brewing", "paused"):
+        # After a host reboot, any pre-boot worker_pid cannot belong to our brew worker (PID reuse guard).
+        worker_alive = (not restarted) and _is_pid_alive(record.execution.worker_pid)
+        lp = resolve_lock_path(config.home_dir, record.execution.transport, config.device_address)
+        lock_held = _is_lock_held(lp)
+        # If worker PID is gone (or no PID and host restarted / lock not held), mark unknown
+        if (record.execution.worker_pid is not None and not worker_alive) or (
+            record.execution.worker_pid is None and (restarted or not lock_held)
+        ):
+            record.execution.status = "unknown"
+            record.execution.worker_pid = None
+            changed = True
+    elif (
+        record.execution.status == "unknown"
+        and record.execution.worker_pid is not None
+        and (restarted or not _is_pid_alive(record.execution.worker_pid))
+    ):
+        record.execution.worker_pid = None
+        changed = True
+
+    if (
+        record.execution.status == "unknown"
+        and record.execution.watch_end_reason is None
+        and restarted_during_brew
+    ):
+        record.execution.watch_end_reason = "host_restarted"
+        changed = True
+        # Clean up stale pre-boot worker job files
+        jobs_dir = config.home_dir / ".jobs"
+        if jobs_dir.is_dir() and eff_boot is not None:
+            boot_ts = eff_boot.timestamp()
+            for jf in jobs_dir.glob("*.json"):
+                with contextlib.suppress(OSError):
+                    if jf.stat().st_mtime < boot_ts:
+                        jf.unlink()
+
+    if changed:
+        store.save_brew(record)
+    return record
+
+
+def _bean_display_name_for_record(store: JournalStore, rec: BrewRecord) -> str:
+    if rec.bean_id:
+        with contextlib.suppress(XBarError):
+            return store.get_bean(rec.bean_id).name
+    if rec.summary and rec.summary.bean_name:
+        return rec.summary.bean_name
+    snap_name = rec.recipe_snapshot.get("name")
+    return str(snap_name) if snap_name else rec.recipe_id
+
+
+def _expected_brew_window_s(rec: BrewRecord) -> float:
+    with contextlib.suppress(Exception):
+        r = Recipe.model_validate(rec.recipe_snapshot)
+        return max(240.0, float(r.estimated_brew_time_s) + 90.0)
+    return 300.0
+
+
+def _check_duplicate_start(
+    config: AppConfig,
+    store: JournalStore,
+    recipe: Recipe,
+    compiled: Any,
+    *,
+    kind: TransportKind,
+    force_again: bool,
+    eff_lang: Language,
+) -> tuple[TransportKind, bool, dict[str, Any]] | None:
+    """Unified, truthful duplicate & active-brew guard for foreground and background starts."""
+    simulated = kind != "ble"
+    now = datetime.now(UTC)
+    boot_time = _system_boot_time_utc()
+
+    active_or_uncertain = store.find_active_or_uncertain_brew(within_s=900.0, simulated=simulated)
+    if active_or_uncertain is not None:
+        active_or_uncertain = reconcile_stale_brew_record(
+            config, store, active_or_uncertain, boot_time=boot_time
+        )
+
+    blocking: BrewRecord | None = None
+    dedup_reason: str | None = None
+    msg_key = "brew.start.next_step_dedup"
+
+    if active_or_uncertain is not None:
+        st = active_or_uncertain.execution.status
+        created = active_or_uncertain.created_at
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=UTC)
+        age_s = max(0.0, (now - created).total_seconds())
+        same_brew = active_or_uncertain.recipe_hash == compiled.recipe_hash and (
+            recipe.bean_id is None
+            or active_or_uncertain.bean_id is None
+            or active_or_uncertain.bean_id == recipe.bean_id
+        )
+        if st in ("brewing", "paused"):
+            blocking = active_or_uncertain
+            dedup_reason = "active_brew"
+            msg_key = "brew.start.next_step_dedup_active"
+        elif st == "unknown" and not force_again:
+            in_window = age_s <= _expected_brew_window_s(active_or_uncertain)
+            if in_window or same_brew:
+                blocking = active_or_uncertain
+                dedup_reason = "uncertain_brew" if in_window else "recent_same_brew"
+                msg_key = (
+                    "brew.start.next_step_dedup_unknown"
+                    if in_window
+                    else "brew.start.next_step_dedup"
+                )
+
+    if blocking is None and not force_again:
+        recent_completed = store.find_recent_started_brew(
+            compiled.recipe_hash,
+            bean_id=recipe.bean_id,
+            within_s=900.0,
+            simulated=simulated,
+            include_active_or_uncertain=False,
+        )
+        if recent_completed is not None and recent_completed.execution.status == "completed":
+            blocking = recent_completed
+            dedup_reason = "recent_same_brew"
+            msg_key = "brew.start.next_step_dedup"
+
+    if blocking is None:
+        return None
+
+    bean_label = _bean_display_name_for_record(store, blocking)
+    msg = t(msg_key, eff_lang, brew_id=blocking.id, bean_name=bean_label)
+    return (
+        kind,
+        simulated,
+        {
+            "brew_id": blocking.id,
+            "bean_id": recipe.bean_id,
+            "deduplicated": True,
+            "dedup_reason": dedup_reason,
+            "state": blocking.execution.status.upper(),
+            "observed_brew_state": blocking.execution.status.upper(),
+            "recipe_id": recipe.id,
+            "recipe_hash": compiled.recipe_hash,
+            "dose_g": recipe.dose_g,
+            "water_ml": compiled.wire_total_ml,
+            "grind_size": recipe.grinder.size if recipe.grinder.enabled else 0,
+            "estimated_duration_s": recipe.estimated_pour_time_s,
+            "estimated_total_s": recipe.estimated_brew_time_s,
+            "start_command_sent": False,
+            "brew_started": False,
+            "background_watching": blocking.execution.status in ("brewing", "paused"),
+            "warnings": [{"code": "W_DUPLICATE_START_BLOCKED", "message": msg}],
+            "next_step": msg,
+        },
+    )
+
+
+def _ensure_remote_start_allowed(config: AppConfig) -> None:
+    if not config.allow_remote_start:
+        raise XBarError(
+            ErrorCode.E_SAFETY_POLICY,
+            "Remote brew start (8002) is disabled by safety policy (allow_remote_start = false).",
+            exit_code=ExitCode.SAFETY_REJECTED,
+            hint=(
+                "Set `allow_remote_start = true` in `~/.xbloom-barista/config.toml` to enable "
+                "opt-in remote start, or use arm-only `xbar brew load` and press ▶ on xBloom Studio."
+            ),
+            details={"allow_remote_start": False, "config_file": str(config.config_file)},
+        )
+
+
+async def _run_brew_start_in_process(
+    config: AppConfig,
+    raw_recipe: dict[str, Any],
+    *,
+    cli_transport: str | None = None,
+    address: str | None = None,
+    auto_switch_pro: bool = False,
+    watch_s: float = 0.0,
+    scenario: str | None = None,
+    replay_trace: Path | None = None,
+    record_trace: Path | None = None,
+    save_journal: bool = True,
+    force_again: bool = False,
+    card_copy: str | None = None,
+    export_png: bool = True,
+    lang: Language | None = None,
+    on_started: Callable[[dict[str, Any]], None] | None = None,
+    initiated_at_wall: float | None = None,
+) -> tuple[TransportKind, bool, dict[str, Any]]:
+    """Core opt-in brew start pipeline: validate -> dedup -> arm -> 8002 -> watch -> summary + card."""
+    _ensure_remote_start_allowed(config)
+    eff_lang = resolve_lang(lang, config.language)
+    kind = resolve_transport_name(cli_transport, config)
+    target_addr = address or config.device_address
+    recipe, compiled, plan = compile_from_raw(raw_recipe, water_source=config.water_source)
+
+    store = JournalStore(config)
+    dup_resp = _check_duplicate_start(
+        config,
+        store,
+        recipe,
+        compiled,
+        kind=kind,
+        force_again=force_again,
+        eff_lang=eff_lang,
+    )
+    if dup_resp is not None:
+        return dup_resp
+
+    transport = make_transport(kind, config=config, scenario=scenario, replay_trace=replay_trace)
+    recorder = TraceRecorder(record_trace) if record_trace else None
+    lock_path = resolve_lock_path(config.home_dir, kind, target_addr)
+    stop_file = resolve_stop_file(lock_path)
+    stop_result_file = resolve_stop_result_file(lock_path)
+    init_ts = initiated_at_wall if initiated_at_wall is not None else time.time()
+
+    post_warnings: list[dict[str, Any]] = []
+    watch_summary = WatchSummary()
+    brew_id = generate_ulid("brew")
+    bean: Bean | None = None
+    days_off_roast: int | None = None
+    if recipe.bean_id:
+        with contextlib.suppress(XBarError):
+            bean = store.get_bean(recipe.bean_id)
+            days_off_roast = bean.days_off_roast()
+
+    record: BrewRecord | None = None
+    journal_saved = False
+    eff_watch_s = watch_s if watch_s > 0 else float(recipe.estimated_brew_time_s + 120)
+    if transport.simulated and watch_s <= 0:
+        eff_watch_s = 1.5
+
+    with device_mutex(lock_path):
+        # Clear only stale stop/result files older than this brew request; preserve active stops
+        for stale in (stop_file, stop_result_file):
+            with contextlib.suppress(OSError):
+                if stale.exists() and stale.stat().st_mtime < init_ts:
+                    stale.unlink()
+        session = DeviceSession(
+            transport,
+            command_timeout_s=config.command_timeout_s,
+            trace_recorder=recorder,
+        )
+        try:
+            await session.connect_and_handshake(address=target_addr)
+            outcome = await session.load_recipe(
+                recipe,
+                compiled,
+                plan=plan,
+                config_water_source=config.water_source,
+                auto_switch_pro=auto_switch_pro,
+                verify_grind_readback=True,
+            )
+
+            if save_journal:
+                store.save_recipe(recipe, allow_overwrite=True)
+                record = BrewRecord(
+                    id=brew_id,
+                    created_at=datetime.now(UTC),
+                    bean_id=recipe.bean_id,
+                    days_off_roast=days_off_roast,
+                    recipe_id=recipe.id,
+                    recipe_hash=compiled.recipe_hash,
+                    recipe_snapshot=recipe.model_dump(mode="json"),
+                    compiled_summary={
+                        "ratio_byte": compiled.ratio_byte,
+                        "wire_total_ml": compiled.wire_total_ml,
+                        "grind_wire_byte": compiled.grind_wire_byte,
+                        "rpm_wire_byte": compiled.rpm_wire_byte,
+                        "recipe_cmd": compiled.recipe_cmd,
+                        "commit_gate_passed": compiled.commit_gate_passed,
+                    },
+                    execution=BrewExecution(
+                        transport=kind,
+                        simulated=transport.simulated,
+                        status="unknown",
+                        firmware_version=session.state.firmware_version,
+                        device_serial=session.state.serial,
+                        acknowledged_opcodes=list(outcome.acknowledged_opcodes),
+                        readback_grind=outcome.readback_grind,
+                        readback_status=outcome.readback_status,
+                        planned_water_ml=compiled.wire_total_ml,
+                        reported_water_ml=session.state.reported_water_ml,
+                        raw_scale_g=session.state.last_scale_g,
+                        # Persist start_command_sent=True BEFORE 8002 so 15-min dedup blocks
+                        # blind retries if 8002 times out while the machine actually started.
+                        start_command_sent=True,
+                        start_mode="remote",
+                        worker_pid=os.getpid(),
+                    ),
+                    card_copy=card_copy,
+                )
+                store.save_brew(record)
+                journal_saved = True
+
+            # Emit 8002 on the just-armed session (checks stop_file right before write)
+            try:
+                exec_outcome = await session.execute_armed_recipe(stop_file=stop_file)
+            except XBarError as start_exc:
+                if save_journal and record is not None:
+                    definite_non_start = not start_exc.details.get(
+                        "brew_may_be_running"
+                    ) and start_exc.code in (
+                        ErrorCode.E_SAFETY_POLICY,
+                        ErrorCode.E_DEVICE_REFUSED,
+                        ErrorCode.E_DEVICE_LOW_WATER,
+                        ErrorCode.E_DEVICE_FAULT,
+                    )
+                    if definite_non_start:
+                        record.execution.start_command_sent = False
+                        record.execution.status = (
+                            "aborted" if start_exc.details.get("stop_requested") else "failed"
+                        )
+                    else:
+                        record.execution.start_command_sent = True
+                        record.execution.status = "unknown"
+                    record.execution.worker_pid = None
+                    record.execution.error_message = start_exc.message
+                    store.save_brew(record)
+                raise
+
+            if save_journal and record is not None:
+                record.execution.status = _brew_state_to_record_status(exec_outcome.state)
+                record.execution.start_command_sent = True
+                record.execution.start_mode = "remote"
+                record.execution.acknowledged_opcodes = list(session.state.acknowledged_opcodes)
+                store.save_brew(record)
+
+            started_payload = {
+                "brew_id": brew_id,
+                "deduplicated": False,
+                "state": exec_outcome.state.value,
+                "observed_brew_state": exec_outcome.state.value,
+                "recipe_id": recipe.id,
+                "recipe_hash": compiled.recipe_hash,
+                "dose_g": recipe.dose_g,
+                "water_ml": compiled.wire_total_ml,
+                "grind_size": recipe.grinder.size if recipe.grinder.enabled else 0,
+                "estimated_duration_s": recipe.estimated_pour_time_s,
+                "estimated_total_s": recipe.estimated_brew_time_s,
+                "acknowledged_opcodes": list(session.state.acknowledged_opcodes),
+                "start_command_sent": True,
+                "confirmed_running": exec_outcome.confirmed_running,
+                "brew_started": True,
+                "background_watching": on_started is not None,
+                "warnings": list(post_warnings),
+                "next_step": t(
+                    "brew.start.next_step_sim"
+                    if transport.simulated
+                    else "brew.start.next_step_running",
+                    eff_lang,
+                    brew_id=brew_id,
+                ),
+            }
+            if on_started is not None:
+                on_started(started_payload)
+
+            # Live progress flushing while watching until 40512 / abort / stop_file / silence timeout
+            buffered_events: list[dict[str, Any]] = []
+            flushed_count = 0
+            last_flush = time.monotonic()
+
+            def _on_live_event(ev: dict[str, Any]) -> None:
+                nonlocal last_flush, flushed_count
+                buffered_events.append(ev)
+                now_ts = time.monotonic()
+                if (
+                    save_journal
+                    and record is not None
+                    and (
+                        len(buffered_events) >= 25
+                        or (now_ts - last_flush) >= 2.0
+                        or ev.get("cmd")
+                        in (spec.NOTIFY_BLOOM, spec.NOTIFY_ENJOY, spec.NOTIFY_BREW_ABANDONED)
+                    )
+                ):
+                    store.append_telemetry(brew_id, buffered_events)
+                    flushed_count += len(buffered_events)
+                    buffered_events.clear()
+                    last_flush = now_ts
+                    record.execution.status = _brew_state_to_record_status(session.state.brew)
+                    if session.state.reported_water_ml is not None:
+                        record.execution.reported_water_ml = session.state.reported_water_ml
+                    if session.state.last_scale_g is not None:
+                        record.execution.raw_scale_g = session.state.last_scale_g
+                    store.save_brew(record)
+
+            watch_summary = await session.watch_events(
+                duration_s=eff_watch_s,
+                stop_on_terminal_brew=True,
+                stop_file=stop_file,
+                silence_timeout_s=None if transport.simulated else 15.0,
+                on_event=_on_live_event,
+            )
+
+            if watch_summary.end_reason == "link_lost":
+                post_warnings.append(
+                    {
+                        "code": "W_WATCH_LINK_LOST",
+                        "message": (
+                            f"BLE link dropped or went silent during brew after {watch_summary.actual_duration_s}s; "
+                            "machine may still be brewing. Do NOT blindly restart."
+                        ),
+                    }
+                )
+
+            observed_state = session.state.brew
+            final_reported_water = session.state.reported_water_ml
+            final_scale_g = session.state.last_scale_g
+            final_acked = list(session.state.acknowledged_opcodes)
+        finally:
+            await session.close()
+            for cw in session.close_warnings:
+                post_warnings.append({"code": "W_BLE_DISCONNECT", "message": cw})
+
+    # Persist final telemetry, BrewSummary, and SVG/PNG card
+    card_info: dict[str, Any] | None = None
+    if save_journal and record is not None:
+        try:
+            remaining_events = watch_summary.events[flushed_count:]
+            if remaining_events:
+                store.append_telemetry(brew_id, remaining_events)
+            record.execution.status = _brew_state_to_record_status(observed_state)
+            record.execution.watch_end_reason = watch_summary.end_reason
+            record.execution.worker_pid = None
+            record.execution.acknowledged_opcodes = final_acked
+            if final_reported_water is not None:
+                record.execution.reported_water_ml = final_reported_water
+            if final_scale_g is not None:
+                record.execution.raw_scale_g = final_scale_g
+            if watch_summary.brew_duration_s is not None:
+                record.execution.total_time_s = round(watch_summary.brew_duration_s)
+            elif watch_summary.actual_duration_s > 0:
+                record.execution.total_time_s = round(watch_summary.actual_duration_s)
+
+            svg_path, png_path = store.card_paths(brew_id)
+            telem_all = store.read_telemetry(brew_id)
+            card_info = card_service.generate_brew_card(
+                record,
+                svg_path=svg_path,
+                png_path=png_path,
+                bean=bean,
+                telemetry_events=telem_all,
+                card_copy=card_copy,
+                export_png=export_png,
+                lang=eff_lang,
+            )
+            record.summary = card_info["summary"]
+            for cw in card_info.get("warnings") or []:
+                post_warnings.append({"code": "W_CARD_EXPORT", "message": cw})
+            store.save_brew(record)
+        except Exception as exc:
+            journal_saved = False
+            post_warnings.append(
+                {
+                    "code": "W_JOURNAL_UPDATE_FAILED",
+                    "message": f"Post-brew summary/card update failed: {exc}",
+                }
+            )
+
+    next_step_key = (
+        "brew.start.next_step_sim"
+        if transport.simulated
+        else (
+            "brew.start.next_step_completed"
+            if observed_state == BrewState.COMPLETED
+            else "brew.load.next_step_aborted"
+            if observed_state == BrewState.ABORTED
+            else "brew.load.next_step_unknown"
+        )
+    )
+    return (
+        kind,
+        transport.simulated,
+        {
+            "brew_id": brew_id,
+            "deduplicated": False,
+            "state": observed_state.value,
+            "observed_brew_state": observed_state.value,
+            "recipe_id": recipe.id,
+            "recipe_hash": compiled.recipe_hash,
+            "dose_g": recipe.dose_g,
+            "water_ml": compiled.wire_total_ml,
+            "grind_size": recipe.grinder.size if recipe.grinder.enabled else 0,
+            "estimated_duration_s": recipe.estimated_pour_time_s,
+            "estimated_total_s": recipe.estimated_brew_time_s,
+            "acknowledged_opcodes": final_acked,
+            "start_command_sent": True,
+            "brew_started": True,
+            "background_watching": False,
+            "journal_saved": journal_saved,
+            "reported_water_ml": final_reported_water,
+            "raw_scale_g": final_scale_g,
+            "telemetry_event_count": len(watch_summary.events),
+            "watch_end_reason": watch_summary.end_reason,
+            "summary": card_info["summary"].model_dump(mode="json") if card_info else None,
+            "text_card": card_info["text_card"] if card_info else None,
+            "card_generated": card_info["card_generated"] if card_info else False,
+            "card_svg_path": card_info["svg_path"] if card_info else None,
+            "card_png_path": card_info["png_path"] if card_info else None,
+            "warnings": post_warnings,
+            "next_step": t(next_step_key, eff_lang, brew_id=brew_id),
+        },
+    )
+
+
+async def start_brew_on_device(
+    config: AppConfig,
+    raw_recipe: dict[str, Any],
+    *,
+    raw_bean: dict[str, Any] | None = None,
+    cli_transport: str | None = None,
+    address: str | None = None,
+    auto_switch_pro: bool = False,
+    watch_s: float = 0.0,
+    background: bool = False,
+    scenario: str | None = None,
+    replay_trace: Path | None = None,
+    record_trace: Path | None = None,
+    save_journal: bool = True,
+    force_again: bool = False,
+    card_copy: str | None = None,
+    export_png: bool = True,
+    lang: Language | None = None,
+    start_timeout_s: float = 90.0,
+) -> tuple[TransportKind, bool, dict[str, Any]]:
+    """Opt-in remote brew start (`8002`).
+
+    Requires ``allow_remote_start = true`` in ``XBAR_HOME/config.toml``.
+    Supports foreground (waits until completion + card) or detached per-brew background
+    worker (returns immediately after `8002` is confirmed, then poll `get_brew_result`).
+    """
+    _ensure_remote_start_allowed(config)
+    eff_lang = resolve_lang(lang, config.language)
+    kind = resolve_transport_name(cli_transport, config)
+
+    recipe_payload = dict(raw_recipe)
+    if raw_bean is not None:
+        bean = journal_service.add_bean(config, raw_bean)
+        recipe_payload["bean_id"] = bean.id
+
+    if not background:
+        return await _run_brew_start_in_process(
+            config,
+            recipe_payload,
+            cli_transport=kind,
+            address=address,
+            auto_switch_pro=auto_switch_pro,
+            watch_s=watch_s,
+            scenario=scenario,
+            replay_trace=replay_trace,
+            record_trace=record_trace,
+            save_journal=save_journal,
+            force_again=force_again,
+            card_copy=card_copy,
+            export_png=export_png,
+            lang=eff_lang,
+        )
+
+    # Pre-validate & check 15-min dedup before spawning background worker
+    recipe, compiled, _plan = compile_from_raw(recipe_payload, water_source=config.water_source)
+    store = JournalStore(config)
+    dup_resp = _check_duplicate_start(
+        config,
+        store,
+        recipe,
+        compiled,
+        kind=kind,
+        force_again=force_again,
+        eff_lang=eff_lang,
+    )
+    if dup_resp is not None:
+        return dup_resp
+
+    jobs_dir = config.home_dir / ".jobs"
+    jobs_dir.mkdir(parents=True, exist_ok=True)
+    job_token = uuid.uuid4().hex[:10]
+    job_file = jobs_dir / f"job_{job_token}.json"
+    ready_file = jobs_dir / f"ready_{job_token}.json"
+
+    target_addr = address or config.device_address
+    lock_path = resolve_lock_path(config.home_dir, kind, target_addr)
+    stop_file = resolve_stop_file(lock_path)
+    initiated_wall = time.time()
+
+    job_payload = {
+        "raw_recipe": recipe_payload,
+        "transport": kind,
+        "address": address,
+        "auto_switch_pro": auto_switch_pro,
+        "watch_s": watch_s,
+        "scenario": scenario,
+        "replay_trace": str(replay_trace) if replay_trace else None,
+        "record_trace": str(record_trace) if record_trace else None,
+        "save_journal": save_journal,
+        "card_copy": card_copy,
+        "export_png": export_png,
+        "lang": eff_lang,
+        "ready_file": str(ready_file),
+        "initiated_at_wall": initiated_wall,
+    }
+    job_file.write_text(json.dumps(job_payload, ensure_ascii=False), encoding="utf-8")
+
+    env = os.environ.copy()
+    env["XBAR_HOME"] = str(config.home_dir)
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "xbloom_barista.services.brew_worker", str(job_file)],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+        env=env,
+    )
+
+    deadline = time.monotonic() + max(1.0, start_timeout_s)
+    try:
+        while time.monotonic() < deadline:
+            if ready_file.is_file():
+                result = json.loads(ready_file.read_text(encoding="utf-8"))
+                with contextlib.suppress(OSError):
+                    ready_file.unlink()
+                if result.get("ok"):
+                    data = result["data"]
+                    data["worker_pid"] = proc.pid
+                    return kind, kind != "ble", data
+                err = result.get("error") or {}
+                code_str = err.get("code") or ErrorCode.E_INTERNAL.value
+                try:
+                    code_enum = ErrorCode(code_str)
+                except ValueError:
+                    code_enum = ErrorCode.E_INTERNAL
+                raise XBarError(
+                    code_enum,
+                    err.get("message") or "Background brew worker failed before start.",
+                    exit_code=ExitCode(result.get("exit_code", int(ExitCode.INTERNAL_ERROR))),
+                    hint=err.get("hint"),
+                    details=err.get("details") or {},
+                    retryable=bool(err.get("retryable", False)),
+                )
+            if proc.poll() is not None:
+                raise XBarError(
+                    ErrorCode.E_INTERNAL,
+                    f"Background brew worker exited unexpectedly (code={proc.returncode}) before confirming start.",
+                    exit_code=ExitCode.INTERNAL_ERROR,
+                )
+            await asyncio.sleep(0.1)
+    finally:
+        with contextlib.suppress(OSError):
+            if ready_file.is_file():
+                ready_file.unlink()
+
+    # Timed out waiting for worker: immediately write stop_file so worker aborts before 8002
+    stop_file.parent.mkdir(parents=True, exist_ok=True)
+    stop_file.write_text(
+        json.dumps(
+            {
+                "request_id": f"timeout_{job_token}",
+                "reason": "parent_start_timeout",
+                "requested_at": datetime.now(UTC).isoformat(),
+            }
+        ),
+        encoding="utf-8",
+    )
+    raise XBarError(
+        ErrorCode.E_COMMAND_TIMEOUT,
+        (
+            f"Timed out after {start_timeout_s:.0f}s waiting for background brew worker to confirm 8002; "
+            "wrote stop signal to prevent late auto-start."
+        ),
+        exit_code=ExitCode.STATE_UNKNOWN,
+        hint="Check xBloom Studio display and run `xbar journal list --json` before retrying.",
+        retryable=False,
+        details={"stop_signal_sent": True, "brew_may_be_running": True},
+    )
+
+
+async def get_brew_result(
+    config: AppConfig,
+    brew_id: str,
+    *,
+    wait_s: float = 0.0,
+    render_card: bool = True,
+    export_png: bool = True,
+    card_copy: str | None = None,
+    confirm_finished: bool = False,
+    lang: Language | None = None,
+) -> dict[str, Any]:
+    """Query brew progress or final BrewSummary + shareable SVG/PNG card."""
+    eff_lang = resolve_lang(lang, config.language)
+    store = JournalStore(config)
+    deadline = time.monotonic() + max(0.0, wait_s)
+    boot_time = _system_boot_time_utc()
+
+    def _record_is_in_progress(rec: BrewRecord) -> bool:
+        if rec.execution.watch_end_reason is not None:
+            return False
+        if rec.execution.worker_pid is not None and _is_pid_alive(rec.execution.worker_pid):
+            return True
+        if rec.execution.status in ("brewing", "paused"):
+            if rec.execution.worker_pid is not None:
+                return False
+            lp = resolve_lock_path(config.home_dir, rec.execution.transport, config.device_address)
+            return _is_lock_held(lp)
+        return False
+
+    while True:
+        record = reconcile_stale_brew_record(
+            config, store, store.get_brew(brew_id), boot_time=boot_time
+        )
+        in_progress = _record_is_in_progress(record)
+        if not in_progress or time.monotonic() >= deadline:
+            break
+        await asyncio.sleep(0.4)
+
+    result_warnings: list[dict[str, str]] = []
+    if confirm_finished:
+        if _record_is_in_progress(record):
+            result_warnings.append(
+                {
+                    "code": "W_CONFIRM_FINISHED_IGNORED_ACTIVE",
+                    "message": (
+                        f"Ignored --confirm-finished for brew '{record.id}' because its watch worker "
+                        "is still actively running."
+                    ),
+                }
+            )
+        elif record.execution.status in ("unknown", "brewing", "paused"):
+            record.execution.status = "completed"
+            record.execution.user_confirmed_finished = True
+            if record.execution.watch_end_reason is None:
+                record.execution.watch_end_reason = "user_confirmed_finished"
+            record.execution.worker_pid = None
+            store.save_brew(record)
+
+    bean: Bean | None = None
+    if record.bean_id:
+        with contextlib.suppress(XBarError):
+            bean = store.get_bean(record.bean_id)
+
+    if card_copy is not None and card_copy != record.card_copy:
+        record.card_copy = card_copy
+
+    telemetry_events = store.read_telemetry(brew_id)
+    in_progress = _record_is_in_progress(record)
+    if in_progress:
+        summary = card_service.build_brew_summary(
+            record,
+            bean=bean,
+            telemetry_events=telemetry_events,
+            card_copy=card_copy,
+            lang=eff_lang,
+        )
+        created = record.created_at
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=UTC)
+        elapsed_s = max(0.0, (datetime.now(UTC) - created).total_seconds())
+        est_total = summary.estimated_total_s or summary.estimated_duration_s or 200
+        est_rem = max(0, round(est_total - elapsed_s))
+        return {
+            "brew_id": record.id,
+            "status": record.execution.status,
+            "in_progress": True,
+            "simulated": record.execution.simulated,
+            "transport": record.execution.transport,
+            "bean_name": summary.bean_name,
+            "method_name": summary.method_name,
+            "reported_water_ml": record.execution.reported_water_ml,
+            "planned_water_ml": summary.planned_water_ml,
+            "raw_scale_g": record.execution.raw_scale_g,
+            "estimated_duration_s": summary.estimated_duration_s,
+            "estimated_total_s": summary.estimated_total_s,
+            "estimated_remaining_s": est_rem,
+            "card_generated": False,
+            "card_svg_path": None,
+            "card_png_path": None,
+            "warnings": result_warnings,
+        }
+
+    svg_path, png_path = store.card_paths(brew_id)
+    if render_card:
+        card_info = card_service.generate_brew_card(
+            record,
+            svg_path=svg_path,
+            png_path=png_path,
+            bean=bean,
+            telemetry_events=telemetry_events,
+            card_copy=card_copy,
+            export_png=export_png,
+            lang=eff_lang,
+        )
+        record.summary = card_info["summary"]
+        store.save_brew(record)
+        return {
+            "brew_id": record.id,
+            "status": record.execution.status,
+            "in_progress": False,
+            "simulated": record.execution.simulated,
+            "transport": record.execution.transport,
+            "watch_end_reason": record.execution.watch_end_reason,
+            "user_confirmed_finished": record.execution.user_confirmed_finished,
+            "reported_water_ml": record.execution.reported_water_ml,
+            "raw_scale_g": record.execution.raw_scale_g,
+            "summary": card_info["summary"].model_dump(mode="json"),
+            "text_card": card_info["text_card"],
+            "card_generated": card_info["card_generated"],
+            "share_recommended": card_info.get("share_recommended", False),
+            "skipped_reason": card_info["skipped_reason"],
+            "card_svg_path": card_info["svg_path"],
+            "card_png_path": card_info["png_path"],
+            "png_backend": card_info["png_backend"],
+            "warnings": [
+                *result_warnings,
+                *[
+                    {"code": "W_CARD_EXPORT", "message": w}
+                    for w in (card_info.get("warnings") or [])
+                ],
+            ],
+        }
+
+    summary = card_service.build_brew_summary(
+        record,
+        bean=bean,
+        telemetry_events=telemetry_events,
+        card_copy=card_copy,
+        lang=eff_lang,
+    )
+    record.summary = summary
+    store.save_brew(record)
+    return {
+        "brew_id": record.id,
+        "status": record.execution.status,
+        "in_progress": False,
+        "simulated": record.execution.simulated,
+        "transport": record.execution.transport,
+        "watch_end_reason": record.execution.watch_end_reason,
+        "user_confirmed_finished": record.execution.user_confirmed_finished,
+        "reported_water_ml": record.execution.reported_water_ml,
+        "raw_scale_g": record.execution.raw_scale_g,
+        "summary": summary.model_dump(mode="json"),
+        "text_card": card_service.render_brew_card_text(
+            summary, created_at=record.created_at, lang=eff_lang
+        ),
+        "card_generated": False,
+        "share_recommended": False,
+        "card_svg_path": summary.card_svg_path,
+        "card_png_path": summary.card_png_path,
+        "warnings": result_warnings,
+    }
+
+
+def render_journal_card(
+    config: AppConfig,
+    brew_id: str,
+    *,
+    output_svg: Path | None = None,
+    export_png: bool = True,
+    card_copy: str | None = None,
+    lang: Language | None = None,
+) -> dict[str, Any]:
+    """Synchronously generate/re-render the Brew Result Card for an existing journal entry."""
+    eff_lang = resolve_lang(lang, config.language)
+    store = JournalStore(config)
+    record = store.get_brew(brew_id)
+    bean: Bean | None = None
+    if record.bean_id:
+        with contextlib.suppress(XBarError):
+            bean = store.get_bean(record.bean_id)
+    if card_copy is not None:
+        record.card_copy = card_copy
+
+    default_svg, default_png = store.card_paths(brew_id)
+    svg_path = output_svg if output_svg is not None else default_svg
+    png_path = svg_path.with_suffix(".png") if output_svg is not None else default_png
+    telemetry_events = store.read_telemetry(brew_id)
+    card_info = card_service.generate_brew_card(
+        record,
+        svg_path=svg_path,
+        png_path=png_path,
+        bean=bean,
+        telemetry_events=telemetry_events,
+        card_copy=card_copy,
+        export_png=export_png,
+        lang=eff_lang,
+    )
+    record.summary = card_info["summary"]
+    store.save_brew(record)
+    return {
+        "brew_id": record.id,
+        "status": record.execution.status,
+        "simulated": record.execution.simulated,
+        "summary": card_info["summary"].model_dump(mode="json"),
+        "text_card": card_info["text_card"],
+        "card_generated": card_info["card_generated"],
+        "skipped_reason": card_info["skipped_reason"],
+        "card_svg_path": card_info["svg_path"],
+        "card_png_path": card_info["png_path"],
+        "png_backend": card_info["png_backend"],
+        "warnings": [
+            {"code": "W_CARD_EXPORT", "message": w} for w in (card_info.get("warnings") or [])
+        ],
+    }
+
+
+async def stop_active_brew(
+    config: AppConfig,
+    *,
+    cli_transport: str | None = None,
+    address: str | None = None,
+    scenario: str | None = None,
+    record_trace: Path | None = None,
+    signal_timeout_s: float = 8.0,
+) -> tuple[TransportKind, bool, dict[str, Any]]:
+    """Stop an active brew whether or not another watch/worker process holds the device lock.
+
+    Never fakes success: waits for the active session to write a verified stop result
+    with matching request_id; raises loudly if stop fails or times out.
+    """
+    kind = resolve_transport_name(cli_transport, config)
+    target_addr = address or config.device_address
+    lock_path = resolve_lock_path(config.home_dir, kind, target_addr)
+    stop_file = resolve_stop_file(lock_path)
+    stop_result_file = resolve_stop_result_file(lock_path)
+
+    if _is_lock_held(lock_path):
+        req_id = f"stop_{uuid.uuid4().hex[:10]}"
+        with contextlib.suppress(OSError):
+            stop_result_file.unlink()
+        stop_file.parent.mkdir(parents=True, exist_ok=True)
+        stop_file.write_text(
+            json.dumps(
+                {"request_id": req_id, "requested_at": datetime.now(UTC).isoformat()},
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        deadline = time.monotonic() + max(0.5, signal_timeout_s)
+        while time.monotonic() < deadline:
+            if stop_result_file.is_file():
+                try:
+                    res = json.loads(stop_result_file.read_text(encoding="utf-8"))
+                except Exception:
+                    res = None
+                if isinstance(res, dict) and res.get("request_id") == req_id:
+                    with contextlib.suppress(OSError):
+                        stop_result_file.unlink()
+                    if res.get("ok"):
+                        return (
+                            kind,
+                            kind != "ble",
+                            {
+                                "state": res.get("state") or "ABORTED",
+                                "cancelled": True,
+                                "mode": "active_watch_signal",
+                                "stop_signal_sent": True,
+                                "acknowledged": True,
+                                "opcode_sent": res.get("opcode_sent") or spec.CMD_BREW_STOP,
+                            },
+                        )
+                    raise XBarError(
+                        ErrorCode.E_COMMAND_TIMEOUT,
+                        (
+                            f"Active brew stop FAILED on machine: {res.get('error') or 'unknown error'}. "
+                            "STOP IMMEDIATELY ON xBloom Studio!"
+                        ),
+                        exit_code=ExitCode.STATE_UNKNOWN,
+                        hint="If water is flowing: power off xBloom Studio immediately. If NOT pouring: do NOT press the dial or ▶ — inspect the display first, or retry `xbar brew stop`.",
+                        retryable=True,
+                        details={
+                            "mode": "active_watch_signal",
+                            "stop_signal_sent": True,
+                            "acknowledged": False,
+                            "cancelled": False,
+                            "worker_error": res.get("error"),
+                        },
+                    )
+            if not _is_lock_held(lock_path) and not stop_result_file.is_file():
+                # Active worker released lock before writing result; fall through to direct BLE cancel
+                with contextlib.suppress(OSError):
+                    stop_file.unlink()
+                break
+            await asyncio.sleep(0.1)
+        else:
+            raise XBarError(
+                ErrorCode.E_COMMAND_TIMEOUT,
+                (
+                    f"Timed out after {signal_timeout_s:.1f}s waiting for active brew session to confirm stop! "
+                    "Machine may STILL BE POURING — STOP IMMEDIATELY ON xBloom Studio!"
+                ),
+                exit_code=ExitCode.STATE_UNKNOWN,
+                hint="If water is flowing: power off xBloom Studio immediately. If NOT pouring: do NOT press the dial or ▶ — inspect the display first.",
+                retryable=True,
+                details={
+                    "mode": "active_watch_signal",
+                    "stop_signal_sent": True,
+                    "acknowledged": False,
+                    "cancelled": False,
+                },
+            )
+
+    return await cancel_device_brew(
+        config,
+        cli_transport=kind,
+        address=target_addr,
+        scenario=scenario,
+        record_trace=record_trace,
+    )
+
+
 async def cancel_device_brew(
     config: AppConfig,
     *,
     cli_transport: str | None = None,
     address: str | None = None,
     scenario: str | None = None,
+    record_trace: Path | None = None,
 ) -> tuple[TransportKind, bool, dict[str, Any]]:
     kind = resolve_transport_name(cli_transport, config)
     target_addr = address or config.device_address
     transport = make_transport(kind, config=config, scenario=scenario)
+    recorder = TraceRecorder(record_trace) if record_trace else None
     lock_path = resolve_lock_path(config.home_dir, kind, target_addr)
     with device_mutex(lock_path):
-        session = DeviceSession(transport, command_timeout_s=config.command_timeout_s)
+        session = DeviceSession(
+            transport, command_timeout_s=config.command_timeout_s, trace_recorder=recorder
+        )
         try:
             await session.connect_and_handshake(address=target_addr)
             opcode = await session.cancel_brew()
@@ -507,6 +1648,7 @@ async def cancel_device_brew(
                 transport.simulated,
                 {
                     "state": session.state.brew.value,
+                    "ui_state": session.state.ui_state,
                     "cancelled": True,
                     "opcode_sent": opcode,
                 },
@@ -624,6 +1766,7 @@ async def sync_presets_to_device(
     address: str | None = None,
     auto_switch_pro: bool = False,
     scenario: str | None = None,
+    record_trace: Path | None = None,
 ) -> tuple[TransportKind, bool, dict[str, Any]]:
     manifest, slot_recipes, plan = _load_manifest_and_recipes(
         manifest_path, water_source=config.water_source
@@ -640,11 +1783,14 @@ async def sync_presets_to_device(
     kind = resolve_transport_name(cli_transport, config)
     target_addr = address or config.device_address
     transport = make_transport(kind, config=config, scenario=scenario)
+    recorder = TraceRecorder(record_trace) if record_trace else None
     lock_path = resolve_lock_path(config.home_dir, kind, target_addr)
     warnings: list[dict[str, Any]] = []
 
     with device_mutex(lock_path):
-        session = DeviceSession(transport, command_timeout_s=config.command_timeout_s)
+        session = DeviceSession(
+            transport, command_timeout_s=config.command_timeout_s, trace_recorder=recorder
+        )
         try:
             await session.connect_and_handshake(address=target_addr)
             acked = await session.sync_presets(

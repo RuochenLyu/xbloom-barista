@@ -1,6 +1,7 @@
 schema_version: 1
 id: recipe-omni-iced-1-12-five-pour
 name: Omni 1:12 冰咖啡五段式（配 100g 冰）
+method_name: 冰手冲五段
 device: xbloom-studio
 dripper: omni
 dose_g: 15
@@ -72,6 +73,7 @@ notes: 物理准备提醒：冲煮前在接液杯/分享壶预先放入 90–110
 i18n:
   en:
     name: Omni 1:12 Iced Coffee 5-Pour (Over 100g Ice)
+    method_name: Iced 5-Pour
     target_profile: Aromatic, vibrant flash-brewed iced coffee (180 mL water + 100 g ice nominal input, ~250 g net yield)
     rationale: Five short pulses (40 + 4x35 = 180 mL) at 1:12 extract sweeter fruit layers than tighter 1:10 pours while tapering 93→89°C to keep the finish crisp.
     notes: Pre-load 90–110 g solid ice in the server (280 mL nominal input, ~250 g net yield after coffee-bed retention); swirl after drawdown.

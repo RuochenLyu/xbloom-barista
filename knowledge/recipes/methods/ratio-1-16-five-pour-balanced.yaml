@@ -1,0 +1,80 @@
+schema_version: 1
+id: recipe-1-16-five-pour-balanced
+name: 1:16 经典五段式 · 酸甜平衡标准版
+method_name: "1:16 经典五段"
+device: xbloom-studio
+dripper: omni
+dose_g: 15
+ratio: 16.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 56
+  rpm: 100
+pours:
+  - label: bloom
+    volume_ml: 45
+    temperature: 93
+    flow_ml_s: 3.0
+    pattern: spiral
+    pause_s: 35
+    agitate_before: false
+    agitate_after: false
+  - label: bright-lift
+    volume_ml: 50
+    temperature: 93
+    flow_ml_s: 3.1
+    pattern: spiral
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: sweet-core
+    volume_ml: 50
+    temperature: 92
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: balance-body
+    volume_ml: 50
+    temperature: 91
+    flow_ml_s: 3.0
+    pattern: spiral
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: clean-finish
+    volume_ml: 45
+    temperature: 90
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - 1-16
+  - five-pour
+  - balanced
+  - sweet
+  - light
+  - light-medium
+  - washed
+  - honey
+  - omni
+  - hot
+provenance:
+  source: curated
+  author: xbloom-barista
+  method: 1-16-five-pour-balanced
+  verified_on_hardware: false
+  target_profile: 比 1:17 更扎实饱满、又保有五段脉冲香气层次的 1:16 万能基准杯
+  rationale: 45 + 50 + 50 + 50 + 45 = 240 mL 保持均衡液面节奏，93→90°C 顺滑降温搭配 100 RPM，在清晰果酸与甜润厚度之间取得最稳的黄金平衡。
+notes: 兼顾花果层次与浓度的全能 1:16 五段基准，适配浅烘至中浅烘主流单品豆。
+i18n:
+  en:
+    name: 1:16 Classic 5-Pour · Balanced Sweet & Bright
+    method_name: "1:16 Classic 5-Pour"
+    target_profile: Fuller-bodied than 1:17 while preserving crisp 5-pour aromatic layering and sweet balance
+    rationale: Even five-pour pulses (45 + 50 + 50 + 50 + 45 = 240 mL) stepping 93→90°C at 100 RPM hit the everyday sweet spot between clarity and body.
+    notes: Versatile 1:16 five-pour anchor for light to light-medium single-origin beans.

@@ -1,0 +1,79 @@
+schema_version: 1
+id: recipe-central-america-washed-balanced
+name: 中美洲水洗日常 · 危地马拉 / 洪都拉斯 / 尼加拉瓜四段均衡
+method_name: 中美洲均衡四段
+device: xbloom-studio
+dripper: omni
+dose_g: 15
+ratio: 16.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 56
+  rpm: 90
+pours:
+  - label: bloom
+    volume_ml: 45
+    temperature: 92
+    flow_ml_s: 3.0
+    pattern: spiral
+    pause_s: 35
+    agitate_before: false
+    agitate_after: false
+  - label: citrus-open
+    volume_ml: 65
+    temperature: 91
+    flow_ml_s: 3.1
+    pattern: spiral
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: caramel-mid
+    volume_ml: 70
+    temperature: 90
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: clean-cocoa-finish
+    volume_ml: 60
+    temperature: 89
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - guatemala
+  - honduras
+  - nicaragua
+  - el-salvador
+  - mexico
+  - washed
+  - honey
+  - pacamara
+  - bourbon
+  - light
+  - light-medium
+  - medium
+  - 1-16
+  - four-pour
+  - balanced
+  - omni
+  - hot
+provenance:
+  source: curated
+  author: xbloom-barista
+  method: 1-16-central-america-four-pour
+  verified_on_hardware: false
+  target_profile: 柔和柑橘、核果甜香与红糖可可尾韵，结构均衡耐喝
+  rationale: 中美洲高海拔水洗/蜜处理豆（安提瓜、薇薇特南果、帕卡马拉、波旁等）兼顾果酸与焦糖底蕴；1:16（240 mL）搭配 92→89°C 阶梯降温与 90 RPM，既不尖酸也不发闷。
+notes: 覆盖危地马拉、洪都拉斯、尼加拉瓜、萨尔瓦多与墨西哥中浅烘水洗及蜜处理日常单品。
+i18n:
+  en:
+    name: Central America Washed · Guatemala / Honduras / Nicaragua 4-Pour
+    method_name: Central America 4-Pour
+    target_profile: Soft citrus, stone fruit, and brown-sugar cocoa finish in a balanced everyday cup
+    rationale: High-grown Central American washed and honey coffees (Antigua, Huehuetenango, Pacamara, Bourbon) shine at 1:16 (240 mL) with a steady 92→89°C taper at 90 RPM.
+    notes: Covers daily light-medium washed and honey lots from Guatemala, Honduras, Nicaragua, El Salvador, and Mexico.

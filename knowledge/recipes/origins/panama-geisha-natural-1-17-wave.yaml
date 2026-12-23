@@ -1,6 +1,7 @@
 schema_version: 1
 id: recipe-panama-geisha-natural-1-17-wave
 name: 巴拿马日晒瑰夏 · 1:17 五段波浪花果型
+method_name: "1:17 五段波浪降温"
 device: xbloom-studio
 dripper: omni
 dose_g: 15
@@ -74,6 +75,7 @@ notes: 适用于巴拿马日晒瑰夏、厄瓜多尔/哥伦比亚日晒或蜜处
 i18n:
   en:
     name: Panama Natural Geisha · 1:17 5-Pour Wave Floral
+    method_name: "1:17 5-Pour Wave"
     target_profile: Orange blossom, ripe peach, passionfruit aromatics, and a silky lingering floral finish
     rationale: Pairs 120 RPM clarity with five wave pulses at 1:17 (255 mL), stepping down to 88°C on the final pour to keep natural Geisha florals crystal clear.
     notes: Tailored for natural or honey Panama, Ecuador, and Colombia Geisha lots.

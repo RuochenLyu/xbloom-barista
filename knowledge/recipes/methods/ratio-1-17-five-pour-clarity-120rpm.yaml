@@ -1,6 +1,7 @@
 schema_version: 1
 id: recipe-1-17-five-pour-clarity-120rpm
 name: 1:17 五段式 · 120 RPM 明亮花果版
+method_name: 高转速五段通透
 device: xbloom-studio
 dripper: omni
 dose_g: 15
@@ -72,6 +73,7 @@ notes: 非常适合埃塞水洗、肯尼亚、巴拿马瑰夏、洪都拉斯 CoE
 i18n:
   en:
     name: 1:17 5-Pour · 120 RPM Bright Floral Clarity
+    method_name: 120 RPM 5-Pour
     target_profile: Crystalline clarity, vibrant floral-fruit acidity, and a lively juicy tea-like cup
     rationale: Combines top 120 RPM burr speed with 54 grind, a generous 60 mL bloom, and sustained 94→92°C thermal energy across five pulses for dense light washed coffees.
     notes: Ideal for high-altitude light washed Ethiopia, Kenya, Panama Geisha, and Competition lots.

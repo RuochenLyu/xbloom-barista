@@ -33,11 +33,7 @@ class AppConfig:
     device_name: str | None = None
     device_address: str | None = None
     command_timeout_s: float = 3.0
-
-    @property
-    def allow_remote_start(self) -> bool:
-        """Remote hot-water start is permanently disabled in this release."""
-        return False
+    allow_remote_start: bool = False
 
     @property
     def config_file(self) -> Path:
@@ -58,6 +54,10 @@ class AppConfig:
     @property
     def telemetry_dir(self) -> Path:
         return self.home_dir / "telemetry"
+
+    @property
+    def cards_dir(self) -> Path:
+        return self.home_dir / "cards"
 
     @property
     def presets_file(self) -> Path:
@@ -244,6 +244,16 @@ def load_config(home_override: str | Path | None = None) -> AppConfig:
             path="command_timeout_s",
         )
 
+    raw_remote = raw.get("allow_remote_start", False)
+    if not isinstance(raw_remote, bool):
+        raise XBarError(
+            ErrorCode.E_CONFIG,
+            f"Invalid config value for 'allow_remote_start': expected a boolean (true/false), got {raw_remote!r}.",
+            exit_code=ExitCode.STORAGE_OR_CONFIG_ERROR,
+            path="allow_remote_start",
+            hint="Set `allow_remote_start = true` or `false` in config.toml.",
+        )
+
     language = resolve_lang(config_lang=raw.get("language"))
 
     return AppConfig(
@@ -259,6 +269,7 @@ def load_config(home_override: str | Path | None = None) -> AppConfig:
             str(raw["device_address"]) if raw.get("device_address") is not None else None
         ),
         command_timeout_s=timeout_val,
+        allow_remote_start=raw_remote,
     )
 
 

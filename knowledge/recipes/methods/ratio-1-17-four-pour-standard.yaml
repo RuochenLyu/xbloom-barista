@@ -1,6 +1,7 @@
 schema_version: 1
 id: recipe-1-17-four-pour-standard
 name: 1:17 经典四段式 · 柔顺甜感标准版
+method_name: "1:17 经典四段"
 device: xbloom-studio
 dripper: omni
 dose_g: 15
@@ -63,6 +64,7 @@ notes: 当 1:17 五段式显得过于尖锐或略带杂涩时，可切换本四�
 i18n:
   en:
     name: 1:17 Classic 4-Pour · Smooth Sweet Standard
+    method_name: "1:17 Classic 4-Pour"
     target_profile: Smoother, more cohesive sweetness and higher forgiveness at a 1:17 brew ratio
     rationale: Four larger pours (45 + 75 + 75 + 60 = 255 mL) with 80 RPM cut excess agitation compared to 5-pour schedules while preserving 1:17 clarity.
     notes: Great alternative when a 1:17 5-pour tastes slightly edgy or over-agitated.

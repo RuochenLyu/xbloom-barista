@@ -1,6 +1,7 @@
 schema_version: 1
 id: recipe-xpod-iced-1-10-five-pour
 name: xPod 1:10 冰咖啡五段式（配 100g 冰）
+method_name: xPod 冰手冲五段
 device: xbloom-studio
 dripper: xpod
 dose_g: 15
@@ -70,6 +71,7 @@ notes: 仅适用于官方 15 g xPod 胶囊滤杯；冲煮前先在杯内加入 1
 i18n:
   en:
     name: xPod 1:10 Iced Coffee 5-Pour (Over 100g Ice)
+    method_name: xPod Iced 5-Pour
     target_profile: Crisp, aromatic flash-chilled xPod iced coffee (nominal 1:16.7 input with 100 g ice)
     rationale: Compact 35+30+30+30+25 mL pulses at steady 3.0 mL/s flow mitigate high slurry buildup in the xPod capsule at grind 48; monitor drawdown on first run with fines-heavy beans.
     notes: Designed for official 15 g xPod capsules; place 100 g solid ice in the cup before brewing (250 mL nominal input, ~220 mL net yield after retention).

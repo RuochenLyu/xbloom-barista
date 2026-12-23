@@ -1,6 +1,7 @@
 schema_version: 1
 id: recipe-share-carafe-two-cups-24g
 name: 双人分享壶大粉量 · 24g / 384mL 四段式
+method_name: 双人分享四段
 device: xbloom-studio
 dripper: other
 dose_g: 24
@@ -64,6 +65,7 @@ notes: 物理准备提醒：请使用 02 号以上第三方大滤杯（V60 02 / 
 i18n:
   en:
     name: Two-Cup Share Carafe · 24g / 384mL 4-Pour
+    method_name: 2-Cup Share 4-Pour
     target_profile: Clean, balanced two-cup batch (~350 mL yield) without thick-bed clogging or over-extraction
     rationale: Coarser 64 grind and brisk 3.4 mL/s main pours prevent drawdown stall on a deep 24 g bed while staying safely below the 500 mL tank cap (384 mL).
     notes: Use a size-02 third-party dripper (dripper=other) and a >=450 mL carafe; do not brew 24 g in Omni/xPod.

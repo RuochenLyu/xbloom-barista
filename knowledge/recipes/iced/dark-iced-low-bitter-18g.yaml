@@ -1,0 +1,65 @@
+schema_version: 1
+id: recipe-dark-iced-low-bitter-18g
+name: 深烘低苦冰咖啡 · 18g 三段
+method_name: 深烘低苦冰三段
+device: xbloom-studio
+dripper: omni
+dose_g: 18
+ratio: 9.0
+bypass_ml: 0
+ice_g: 110
+grinder:
+  enabled: true
+  size: 58
+  rpm: 70
+pours:
+  - label: gentle-bloom
+    volume_ml: 45
+    temperature: 88
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 30
+    agitate_before: false
+    agitate_after: false
+  - label: cocoa-core
+    volume_ml: 60
+    temperature: 86
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: smooth-finish
+    volume_ml: 57
+    temperature: 84
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - iced
+  - flash-brew
+  - dark
+  - medium-dark
+  - chocolate
+  - low-bitterness
+  - sweet
+  - 18g
+  - three-pour
+  - omni
+provenance:
+  source: curated
+  author: xbloom-barista
+  method: omni-dark-iced-three-pour
+  verified_on_hardware: false
+  target_profile: 黑巧、焦糖坚果甜感突出且冷后无焦苦杂味的深烘冰手冲（也可直接加冰奶）
+  rationale: 现有冰手冲普遍采用 89–94°C 偏高水温，直接冲深烘容易苦涩；本方案以 88→84°C 低温三段 + 58 格研磨 + 70 RPM 温和萃出 162 mL 直落 110 g 冰上，顺滑甘甜。
+notes: 提前在杯底放入约 110 g 冰块；适合曼特宁、巴西中深烘或拼配豆做冰黑咖与冰奶咖。
+i18n:
+  en:
+    name: Dark Roast Low-Bitter Iced · 18g 3-Pour
+    method_name: Dark Low-Bitter Iced
+    target_profile: Smooth dark-chocolate and caramel flash-iced coffee with minimal roasty bitterness (great black or with cold milk)
+    rationale: Lowers brew temps to 88→84°C at 70 RPM and grind 58 across three calm pours (162 mL over 110 g ice) so medium-dark and dark beans stay sweet when chilled.
+    notes: Place ~110 g solid ice in the server beforehand; works well with Mandheling, medium-dark Brazil, and espresso-style blends.

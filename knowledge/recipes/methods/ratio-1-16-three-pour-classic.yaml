@@ -1,0 +1,65 @@
+schema_version: 1
+id: recipe-1-16-three-pour-classic
+name: 1:16 经典三段式 · 清甜一刀流改良
+method_name: "1:16 经典三段"
+device: xbloom-studio
+dripper: omni
+dose_g: 15
+ratio: 16.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 56
+  rpm: 90
+pours:
+  - label: bloom
+    volume_ml: 45
+    temperature: 92
+    flow_ml_s: 3.0
+    pattern: spiral
+    pause_s: 35
+    agitate_before: false
+    agitate_after: false
+  - label: main-pour
+    volume_ml: 100
+    temperature: 91
+    flow_ml_s: 3.2
+    pattern: circular
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: clean-finish
+    volume_ml: 95
+    temperature: 90
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - 1-16
+  - three-pour
+  - classic
+  - balanced
+  - daily
+  - light
+  - light-medium
+  - medium
+  - washed
+  - omni
+  - hot
+provenance:
+  source: curated
+  author: xbloom-barista
+  method: 1-16-three-pour-classic
+  verified_on_hardware: false
+  target_profile: 极简高容错的日常清甜均衡杯，低搅动、出杯稳、不易杂涩
+  rationale: 45 + 100 + 95 = 240 mL 的三段结构减少断流与细粉迁移，92→90°C 温和降温搭配 90 RPM，适合大多数水洗、蜜处理与中浅烘日常豆，新手盲冲也稳定。
+notes: 日常最百搭的低搅动三段式；若觉得浓度偏薄可换 1:15 三段式或调细 2–3 格。
+i18n:
+  en:
+    name: 1:16 Classic 3-Pour · Clean Daily Baseline
+    method_name: "1:16 Classic 3-Pour"
+    target_profile: Forgiving, clean, and balanced daily cup with minimal agitation and low astringency
+    rationale: Three generous pours (45 + 100 + 95 = 240 mL) minimize fines migration while a gentle 92→90°C taper at 90 RPM keeps washed and honey daily roasts sweet and clean.
+    notes: Ultra-reliable low-agitation 3-pour default; switch to 1:15 3-pour or grind 2–3 clicks finer for extra body.

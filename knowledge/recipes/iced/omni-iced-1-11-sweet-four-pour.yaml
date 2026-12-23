@@ -1,0 +1,72 @@
+schema_version: 1
+id: recipe-omni-iced-1-11-sweet-four-pour
+name: Omni 1:11 冰手冲四段式 · 均衡果甜日常版
+method_name: "1:11 冰手冲四段"
+device: xbloom-studio
+dripper: omni
+dose_g: 15
+ratio: 11.0
+bypass_ml: 0
+ice_g: 100
+grinder:
+  enabled: true
+  size: 49
+  rpm: 100
+pours:
+  - label: bloom
+    volume_ml: 40
+    temperature: 93
+    flow_ml_s: 3.0
+    pattern: spiral
+    pause_s: 35
+    agitate_before: false
+    agitate_after: false
+  - label: fruit-core
+    volume_ml: 45
+    temperature: 92
+    flow_ml_s: 3.0
+    pattern: spiral
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: sweet-lift
+    volume_ml: 45
+    temperature: 91
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: crisp-finish
+    volume_ml: 35
+    temperature: 89
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - iced
+  - flash-brew
+  - 1-11
+  - four-pour
+  - sweet
+  - balanced
+  - light
+  - light-medium
+  - omni
+provenance:
+  source: curated
+  author: xbloom-barista
+  method: omni-iced-1-11-four-pour
+  verified_on_hardware: false
+  target_profile: 融冰后恰好落回 1:17.7 清爽甜润浓度，果香与甜感均衡的日常冰手冲
+  rationale: 165 mL 热水直萃在 100 g 实心冰上，介于 1:10 三段急冷与 1:12 五段之间；四段 93→89°C 降温配合 49 格偏细研磨，冰镇后仍保有饱满果甜而不水感。
+notes: 需提前在接液杯底放入约 100 g 冰块；适合水洗、日晒与蜜处理浅至中浅烘豆。
+i18n:
+  en:
+    name: Omni 1:11 Flash Iced 4-Pour · Balanced Fruit Sweetness
+    method_name: "1:11 Flash Iced 4-Pour"
+    target_profile: Balanced fruit sweetness and crisp clarity after melting over 100 g ice
+    rationale: Brews 165 mL hot over 100 g solid ice across four 93→89°C pours at grind 49, bridging the gap between 1:10 3-pour punch and 1:12 5-pour length.
+    notes: Place ~100 g solid ice in the server beforehand; works cleanly across washed, natural, and honey light-medium roasts.

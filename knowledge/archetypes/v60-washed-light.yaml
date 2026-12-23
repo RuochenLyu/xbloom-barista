@@ -1,6 +1,7 @@
 schema_version: 1
 id: archetype-v60-washed-light
 name: V60 锥形滤杯 · 水洗浅烘高香型
+method_name: V60 四段阶梯降温
 device: xbloom-studio
 dripper: other
 dose_g: 15
@@ -62,6 +63,7 @@ notes: 需搭配第三方滤杯底座（dripper=other）及 V60 01/02 或折纸�
 i18n:
   en:
     name: V60 Conical · Washed Light Aromatic
+    method_name: V60 4-Pour Taper
     target_profile: Transparent layers, lifted florals, bright acidity, and crisp conical dripper clarity
     rationale: Conical V60/Origami filters drain faster than Omni; grind 3 steps finer (51), use twin spiral mid pours, and finish center to avoid washing high-and-dry wall fines.
     notes: Designed for third-party dripper dock (dripper=other) with Hario V60 or Origami conical paper.

@@ -1,6 +1,7 @@
 schema_version: 1
 id: recipe-four-six-sweet-5pour
 name: 4:6 改良法 · 甜感优先五段式
+method_name: "4:6 改良甜感五段"
 device: xbloom-studio
 dripper: omni
 dose_g: 15
@@ -71,6 +72,7 @@ notes: 若偏好更明亮酸质，可将前两段互换为 55 + 35 mL（总水�
 i18n:
   en:
     name: 4:6 Method Adapted · Sweet 5-Pour
+    method_name: "4:6 Sweet 5-Pour"
     target_profile: Prominent rounded sweetness, mellow acidity, and structured full body
     rationale: First 40% (90 mL) splits 35 + 55 mL to bias toward sweetness; remaining 60% (135 mL) divides into three 45 mL pulses for strength, paired with coarser grind (58) and gentle temperature taper.
     notes: For brighter acidity, swap the first two pours to 55 + 35 mL (total remains 225 mL, keeping the float32 commit gate intact).

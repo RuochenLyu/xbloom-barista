@@ -1,6 +1,7 @@
 schema_version: 1
 id: recipe-nordic-ultra-light-1-18-six-pour
 name: 1:18 北欧极浅烘 · 高萃六段花茶式
+method_name: 北欧极浅六段
 device: xbloom-studio
 dripper: omni
 dose_g: 15
@@ -80,6 +81,7 @@ notes: 专攻北欧极浅烘（如 Tim Wendelboe、La Cabra、April、Sey 等风
 i18n:
   en:
     name: 1:18 Nordic Ultra-Light · High-Extraction 6-Pour
+    method_name: Nordic 6-Pour
     target_profile: Ultra-clean floral tea texture with fully developed sweetness from dense Nordic light roasts
     rationale: Very light, high-density coffees under-extract easily at 1:15–1:16; six 45 mL pulses at 1:18 (270 mL), 95→92°C, and 120 RPM push extraction yield cleanly.
     notes: Tailored for ultra-light Nordic-style roasts and dense washed Gesha/SL28/Ethiopian lots.

@@ -140,6 +140,20 @@
           "description": "Localized recipe display name",
           "title": "Name"
         },
+        "method_name": {
+          "anyOf": [
+            {
+              "maxLength": 32,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Localized short brew method name for result cards",
+          "title": "Method Name"
+        },
         "notes": {
           "anyOf": [
             {
@@ -420,6 +434,20 @@
       "minLength": 1,
       "title": "Name",
       "type": "string"
+    },
+    "method_name": {
+      "anyOf": [
+        {
+          "maxLength": 32,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Optional short brew method name for result cards (e.g. '四段阶梯降温')",
+      "title": "Method Name"
     },
     "parent_id": {
       "anyOf": [

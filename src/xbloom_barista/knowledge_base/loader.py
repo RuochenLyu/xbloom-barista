@@ -448,6 +448,7 @@ class KnowledgeBase:
         water_source: str = "tank",
         preferred_ratio: float | None = None,
         preferred_pours: int | None = None,
+        goal: str | None = None,
         iced: bool = False,
         lang: Language = DEFAULT_LANGUAGE,
         limit: int = 5,
@@ -455,14 +456,58 @@ class KnowledgeBase:
         """Two-stage recommendation engine:
         Stage 1: Hard compatibility filter (brew style hot/iced, dripper, grinder mode, water cap).
         Stage 2: Bean-first structured scoring (roast distance, exact process, origin/varietal, degassing),
-                 then user preference tie-breaking ONLY inside roast-compatible candidates.
+                 then flavor goal & user preference scoring ONLY inside roast-compatible candidates.
         """
         water_cap = spec.effective_water_limit_ml(water_source)
         drip_req = dripper.strip().lower() if dripper else None
         bean_roast_idx = _ROAST_INDEX.get((roast_level or "").strip().lower())
         bean_procs = _canonical_process(process)
-        origin_words = _word_tokens(f"{origin or ''} {region or ''}")
-        varietal_words = _word_tokens(varietal or "")
+        origin_blob = f"{origin or ''} {region or ''}".strip().lower()
+        varietal_blob = (varietal or "").strip().lower()
+        origin_words = _word_tokens(origin_blob)
+        varietal_words = _word_tokens(varietal_blob)
+        origin_aliases: dict[str, tuple[str, ...]] = {
+            "ethiopia": (
+                "埃塞俄比亚",
+                "埃塞",
+                "耶加雪菲",
+                "古吉",
+                "西达摩",
+                "ethiopia",
+                "yirgacheffe",
+                "guji",
+                "sidamo",
+            ),
+            "panama": ("巴拿马", "波奎特", "翡翠庄园", "panama", "boquete", "esmeralda"),
+            "colombia": ("哥伦比亚", "慧兰", "考卡", "colombia", "huila", "cauca"),
+            "costa_rica": ("哥斯达黎加", "塔拉珠", "costa rica", "costa-rica", "tarrazu"),
+            "kenya": ("肯尼亚", "涅里", "kenya", "nyeri"),
+            "indonesia": (
+                "印度尼西亚",
+                "印尼",
+                "苏门答腊",
+                "曼特宁",
+                "indonesia",
+                "sumatra",
+                "mandheling",
+            ),
+            "yunnan": ("云南", "保山", "普洱", "yunnan"),
+        }
+        varietal_aliases: dict[str, tuple[str, ...]] = {
+            "geisha": ("瑰夏", "艺伎", "geisha", "gesha"),
+            "pink_bourbon": ("粉红波旁", "粉波旁", "pink bourbon", "pink-bourbon"),
+            "sl28": ("sl28", "sl-28", "sl34"),
+            "bourbon": ("波旁", "bourbon"),
+            "caturra": ("卡杜拉", "caturra"),
+            "catuai": ("卡杜艾", "catuai"),
+        }
+        bean_origin_keys = {
+            key for key, pats in origin_aliases.items() if any(p in origin_blob for p in pats)
+        }
+        bean_varietal_keys = {
+            key for key, pats in varietal_aliases.items() if any(p in varietal_blob for p in pats)
+        }
+        goal_norm = (goal or "").strip().lower() or None
 
         # --- Stage 1: Hard compatibility filter ---
         compatible: list[IndexedRecipe] = []
@@ -531,13 +576,33 @@ class KnowledgeBase:
                     score -= 6
                     mismatches.append("process_mismatch")
 
-            # 3. Origin & varietal exact token match (never matches 'el' inside 'caramel'!)
-            if origin_words:
+            # 3. Origin & varietal match (canonical bilingual aliases + token/substring fallback)
+            rec_blob = f"{r.id} {r.name} {r.localized_name('en')} {' '.join(r.tags)}".lower()
+            rec_origin_keys = {
+                key for key, pats in origin_aliases.items() if any(p in rec_blob for p in pats)
+            }
+            rec_varietal_keys = {
+                key for key, pats in varietal_aliases.items() if any(p in rec_blob for p in pats)
+            }
+            if bean_origin_keys:
+                matched_orig = bean_origin_keys & rec_origin_keys
+                if matched_orig:
+                    score += 14
+                    reasons.append(f"origin:{','.join(sorted(matched_orig))}")
+                elif rec_origin_keys:
+                    # Penalize another specific origin's bespoke recipe (e.g. Panama Geisha for Ethiopia)
+                    score -= 4
+            elif origin_words:
                 orig_hits = {w for w in origin_words if len(w) >= 3 or ord(w[0]) > 127} & rec_words
                 if orig_hits:
                     score += 10
                     reasons.append(f"origin:{','.join(sorted(orig_hits))}")
-            if varietal_words:
+            if bean_varietal_keys:
+                matched_var = bean_varietal_keys & rec_varietal_keys
+                if matched_var:
+                    score += 10
+                    reasons.append(f"varietal:{','.join(sorted(matched_var))}")
+            elif varietal_words:
                 var_hits = {w for w in varietal_words if len(w) >= 3 or ord(w[0]) > 127} & rec_words
                 if var_hits:
                     score += 9
@@ -554,8 +619,46 @@ class KnowledgeBase:
                     score += 3
                     reasons.append("aged_bean_short_bloom")
 
-            # 5. User preferences apply ONLY inside roast-compatible candidates
+            # 5. Taste goal & user preferences apply ONLY inside roast-compatible candidates
             if roast_compatible:
+                if goal_norm == "sweet":
+                    if (
+                        tag_set & {"sweet", "honey", "caramel", "coarse", "equal-pulse"}
+                        or "甜" in r.name
+                    ):
+                        score += 12
+                        reasons.append("goal:sweet")
+                    if r.ratio <= 15.5:
+                        score += 4
+                elif goal_norm == "bright":
+                    if (
+                        tag_set & {"bright", "clarity", "floral", "1-17", "120rpm", "nordic"}
+                        or "明亮" in r.name
+                        or "通透" in r.name
+                    ):
+                        score += 12
+                        reasons.append("goal:bright")
+                    if r.ratio >= 16.5:
+                        score += 4
+                elif goal_norm == "body":
+                    if (
+                        tag_set
+                        & {"body", "syrupy", "rich", "osmotic-flow", "low-temp", "1-14", "1-15"}
+                        or "醇厚" in r.name
+                        or "浓郁" in r.name
+                    ):
+                        score += 12
+                        reasons.append("goal:body")
+                    if r.ratio <= 15.0:
+                        score += 5
+                elif goal_norm == "balanced" and (
+                    tag_set & {"balanced", "daily", "standard"}
+                    or "均衡" in r.name
+                    or "平衡" in r.name
+                ):
+                    score += 6
+                    reasons.append("goal:balanced")
+
                 if (
                     preferred_ratio is not None
                     and not iced
@@ -584,6 +687,7 @@ class KnowledgeBase:
                     "entry_id": item.entry_id,
                     "source_kind": item.source_kind,
                     "name": r.localized_name(lang),
+                    "method_name": r.localized_method_name(lang),
                     "dripper": r.dripper,
                     "dose_g": r.dose_g,
                     "ratio": r.ratio,
@@ -612,6 +716,7 @@ class KnowledgeBase:
         water_source: str = "tank",
         preferred_ratio: float | None = None,
         preferred_pours: int | None = None,
+        goal: str | None = None,
         iced: bool = False,
         lang: str = DEFAULT_LANGUAGE,
     ) -> list[dict[str, Any]]:
@@ -625,6 +730,7 @@ class KnowledgeBase:
             water_source=water_source,
             preferred_ratio=preferred_ratio,
             preferred_pours=preferred_pours,
+            goal=goal,
             iced=iced,
             lang=normalize_lang(lang),
             limit=3,
@@ -644,6 +750,7 @@ class KnowledgeBase:
         water_source: str = "tank",
         preferred_ratio: float | None = None,
         preferred_pours: int | None = None,
+        goal: str | None = None,
         iced: bool = False,
         include_archetypes: bool = True,
         lang: str = DEFAULT_LANGUAGE,
@@ -667,6 +774,7 @@ class KnowledgeBase:
             water_source=water_source,
             preferred_ratio=preferred_ratio,
             preferred_pours=preferred_pours,
+            goal=goal,
             iced=iced,
             lang=normalize_lang(lang),
             limit=limit,

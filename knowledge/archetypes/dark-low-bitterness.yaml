@@ -1,6 +1,7 @@
 schema_version: 1
 id: archetype-dark-low-bitterness
 name: 中深 / 深烘 · 醇厚低苦型
+method_name: 三段低温醇厚
 device: xbloom-studio
 dripper: omni
 dose_g: 16
@@ -53,6 +54,7 @@ notes: 适用于苏门答腊曼特宁、巴西中深烘或日式深烘风格豆�
 i18n:
   en:
     name: Medium-Dark / Dark · Syrupy Low-Bitterness
+    method_name: 3-Pour Low-Temp
     target_profile: Dark chocolate, roasted nuts, syrupy body with minimal harsh bitterness
     rationale: Porous dark roasts over-extract easily; coarse grind (66), 60 RPM for body, and 84–86°C center/circular pours highlight sweetness.
     notes: Starter for Sumatra Mandheling, Brazil medium-dark, or Japanese kissaten-style dark roasts.

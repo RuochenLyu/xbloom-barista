@@ -1,6 +1,7 @@
 schema_version: 1
 id: recipe-ethiopia-guji-natural-berry
 name: 埃塞古吉日晒 · 草莓蓝莓甜感 1:17 五段式
+method_name: "1:17 日晒五段"
 device: xbloom-studio
 dripper: omni
 dose_g: 15
@@ -74,6 +75,7 @@ notes: 适用于埃塞古吉、西达摩、耶加雪菲花魁/红樱桃等经典
 i18n:
   en:
     name: Ethiopia Guji Natural · Strawberry & Berry 1:17 5-Pour
+    method_name: "1:17 Natural 5-Pour"
     target_profile: Ripe strawberry, blueberry jam, tropical fruit sweetness, and a clean non-cloying finish
     rationale: Adapts the 1:17 5-pour schedule to natural Ethiopian beans with a slightly coarser 58 grind and cooler 91→88°C taper to prevent ferment dryness.
     notes: Ideal for natural Ethiopia Guji, Sidama, and Yirgacheffe Hambela lots.

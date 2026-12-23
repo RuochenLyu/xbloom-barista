@@ -1,6 +1,7 @@
 schema_version: 1
 id: recipe-omni-iced-1-10-bright-three-pour
 name: Omni 1:10 冰手冲三段式 · 浅烘花果急冷
+method_name: 急冷冰手冲三段
 device: xbloom-studio
 dripper: omni
 dose_g: 15
@@ -55,6 +56,7 @@ notes: 物理准备提醒：杯中预置 100 g 实心大冰块，适合高香埃
 i18n:
   en:
     name: Omni 1:10 Iced 3-Pour · Bright Floral Flash Brew
+    method_name: Flash Iced 3-Pour
     target_profile: Crisp citrus, white peach, and floral clarity in a fast flash-chilled iced pour-over
     rationale: Fewer pours (45+55+50 mL) with 110 RPM and 94→91°C emphasize bright aromatics and clean acidity over 100 g solid ice.
     notes: Pre-load 100 g ice in the server; shines with washed light-roast Ethiopian, Kenyan, and Geisha beans.

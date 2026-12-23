@@ -1,6 +1,7 @@
 schema_version: 1
 id: recipe-v60-1-17-five-pour-clarity
 name: V60 锥形滤杯 · 1:17 五段通透高香式
+method_name: V60 五段通透
 device: xbloom-studio
 dripper: other
 dose_g: 15
@@ -72,6 +73,7 @@ notes: 需安装第三方滤杯底座（dripper=other）与 Hario V60 或 Origam
 i18n:
   en:
     name: V60 Conical · 1:17 5-Pour High-Clarity
+    method_name: V60 5-Pour Clarity
     target_profile: Sharp conical clarity paired with the open floral aromatics of a 1:17 5-pour schedule
     rationale: Adjusts the 1:17 5-pour baseline 5 steps finer (51) for faster V60 drawdown, using spiral mid-pours and a 90°C center finish to prevent wall-channelling.
     notes: Requires the universal dock (dripper=other) with V60 or Origami conical filter paper.

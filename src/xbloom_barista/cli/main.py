@@ -4,7 +4,8 @@ Design rules:
   - With `--json`, stdout ALWAYS emits exactly one valid JSON envelope (`schema_version: "1.0"`).
   - Every device/brew response explicitly includes `transport` and `simulated` so an AI
     agent can never confuse a simulated run with a real hardware push.
-  - `brew load` is strictly arm-only. There is NO `--start` flag and NO `brew start`.
+  - `brew load` is strictly arm-only (never emits 8002). Dedicated `brew start` is opt-in and
+    requires `allow_remote_start = true` in out-of-repo `XBAR_HOME/config.toml`.
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ from rich.console import Console
 from rich.table import Table
 
 from .. import __version__
-from ..config import AppConfig, WaterSource, load_config
+from ..config import AppConfig, WaterSource, load_config, resolve_transport_name
 from ..domain.errors import ErrorCode, ExitCode, XBarError
 from ..domain.models import Recipe, TastingBalance
 from ..i18n import Language, resolve_lang, t
@@ -39,7 +40,9 @@ app = typer.Typer(
 )
 device_app = typer.Typer(help="发现、检查与监听 xBloom Studio 设备状态（支持 BLE / 模拟器）。")
 recipe_app = typer.Typer(help="校验、规范化对齐、编译、缩放与对比手冲配方。")
-brew_app = typer.Typer(help="规划、仅上膛推送与取消冲煮（机身物理确认启动，永不自动出水）。")
+brew_app = typer.Typer(
+    help="规划、仅上膛推送（load）、可选自动开冲（start）、查询结果卡（result）与急停取消（stop/cancel）。"
+)
 preset_app = typer.Typer(help="规划与同步 A/B/C 三槽全量机身预设清单。")
 bean_app = typer.Typer(help="管理位于 XBAR_HOME 的个人咖啡豆档案。")
 journal_app = typer.Typer(help="查看冲煮历史与记录品鉴反馈。")
@@ -247,22 +250,45 @@ def cmd_doctor(
 @app.command("context")
 def cmd_context(
     bean: str | None = typer.Option(None, "--bean", help="指定豆子 ID 以聚合历史与推荐配方。"),
-    iced: bool = typer.Option(False, "--iced", help="优先推荐冰手冲原型与方案。"),
+    bean_file: str | None = typer.Option(
+        None, "--bean-file", help="一步去重建档的豆子 YAML/JSON 文件路径或 '-'（stdin）。"
+    ),
+    goal: str | None = typer.Option(
+        None, "--goal", help="风味偏好目标: balanced | sweet | bright | body"
+    ),
+    dose: int | None = typer.Option(None, "--dose", help="目标粉量（克，默认 15g）。"),
+    iced: bool = typer.Option(False, "--iced", help="优先推荐并生成冰手冲方案。"),
     include_simulated: bool = typer.Option(False, "--include-simulated", help="包含模拟冲煮记录。"),
+    verbose: bool = typer.Option(
+        False, "--verbose", help="返回完整推荐列表、完整配方 JSON 与设备约束（默认精简输出）。"
+    ),
     lang: str | None = typer.Option(None, "--lang", help="输出语言: zh | en"),
     as_json: bool = typer.Option(False, "--json", help="输出结构化 JSON 信封。"),
 ) -> None:
     try:
         cfg = load_config()
         eff_lang = _eff_lang(cfg, lang)
+        raw_bean = recipe_service.read_recipe_raw(bean_file) if bean_file is not None else None
+        norm_goal = goal.strip().lower() if goal else None
+        if norm_goal is not None and norm_goal not in ("balanced", "sweet", "bright", "body"):
+            raise XBarError(
+                ErrorCode.E_SCHEMA,
+                f"Invalid --goal '{goal}'. Allowed: balanced | sweet | bright | body.",
+                exit_code=ExitCode.VALIDATION_ERROR,
+            )
         ctx = journal_service.build_agent_context(
             cfg,
             bean_id=bean,
+            raw_bean=raw_bean,
+            goal=norm_goal,  # type: ignore[arg-type]
+            dose_g=dose,
             iced=iced,
             include_simulated=include_simulated,
+            verbose=verbose,
             lang=eff_lang,
         )
-        _emit(command="context", ok=True, as_json=as_json, data=ctx)
+        warnings = ctx.pop("input_warnings", [])
+        _emit(command="context", ok=True, as_json=as_json, data=ctx, warnings=warnings)
     except Exception as exc:
         _handle_error("context", exc, as_json=as_json)
 
@@ -729,18 +755,224 @@ def cmd_brew_load(
         _handle_error("brew.load", exc, as_json=as_json, transport=transport)
 
 
-@brew_app.command("cancel")
-def cmd_brew_cancel(
+@brew_app.command("start")
+def cmd_brew_start(
+    source: str = typer.Argument(..., help="配方 YAML/JSON 文件路径，或 '-' 从 stdin 读取。"),
+    bean: Path | None = typer.Option(
+        None, "--bean", help="可选：顺带建档并关联的豆子 YAML/JSON 文件。"
+    ),
+    card_copy: str | None = typer.Option(
+        None, "--card-copy", help="可选：面向普通用户的预计风味一句话（写入结果卡，用“预计…”）。"
+    ),
+    again: bool = typer.Option(
+        False, "--again", help="忽略 15 分钟同配方防重复保护，显式确认再来一杯。"
+    ),
+    background: bool | None = typer.Option(
+        None,
+        "--background/--foreground",
+        help="后台模式（真机 BLE 默认开启，确认 8002 后立即返回 brew_id；模拟器默认前台快速跑完）。",
+    ),
+    watch: float = typer.Option(
+        0.0, "--watch", help="监听上限秒数（0 表示自动按 预计时长+120s 监听至 40512 结束）。"
+    ),
+    export_png: bool = typer.Option(
+        True, "--png/--no-png", help="冲煮完成后同步导出 1080x1080 PNG 分享卡（若本机支持）。"
+    ),
+    transport: str | None = typer.Option(None, "--transport", help="传输层: sim | ble | replay"),
+    address: str | None = typer.Option(None, "--address"),
+    auto_switch_pro: bool = typer.Option(
+        False, "--auto-switch-pro", help="如处于 Auto 模式则自动切换为 Pro 模式。"
+    ),
+    scenario: str | None = typer.Option(None, "--scenario", help="模拟器故障/状态场景。"),
+    replay_trace: Path | None = typer.Option(None, "--replay-trace"),
+    record_trace: Path | None = typer.Option(
+        None, "--record-trace", help="将 BLE 收发帧保存到 JSONL 文件。"
+    ),
+    no_journal: bool = typer.Option(
+        False, "--no-journal", help="不向 XBAR_HOME 写入本次冲煮日志。"
+    ),
+    lang: str | None = typer.Option(None, "--lang", help="输出语言: zh | en"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    try:
+        cfg = load_config()
+        eff_lang = _eff_lang(cfg, lang)
+        raw = recipe_service.read_recipe_raw(source)
+        raw_bean = recipe_service.read_recipe_raw(str(bean)) if bean is not None else None
+        eff_kind = resolve_transport_name(transport, cfg)
+        eff_background = (eff_kind == "ble") if background is None else background
+        kind, simulated, result = asyncio.run(
+            brew_service.start_brew_on_device(
+                cfg,
+                raw,
+                raw_bean=raw_bean,
+                cli_transport=eff_kind,
+                address=address,
+                auto_switch_pro=auto_switch_pro,
+                watch_s=watch,
+                background=eff_background,
+                scenario=scenario,
+                replay_trace=replay_trace,
+                record_trace=record_trace,
+                save_journal=not no_journal,
+                force_again=again,
+                card_copy=card_copy,
+                export_png=export_png,
+                lang=eff_lang,
+            )
+        )
+        tag = t("brew.load.tag_sim" if simulated else "brew.load.tag_ble", eff_lang)
+        summary = t(
+            "brew.start.summary",
+            eff_lang,
+            tag=tag,
+            state=result["state"],
+            recipe_id=result["recipe_id"],
+            brew_id=result["brew_id"],
+            dose_g=result["dose_g"],
+            water_ml=result["water_ml"],
+            grind_size=result["grind_size"],
+            estimated_s=result.get("estimated_total_s") or result.get("estimated_duration_s", 0),
+            next_step=result["next_step"],
+        )
+        if result.get("text_card"):
+            summary = f"{summary}\n\n{result['text_card']}"
+        out_warnings = list(result.get("warnings") or [])
+        if card_copy:
+            is_ascii_copy = card_copy.isascii()
+            if (not is_ascii_copy and len(card_copy.strip()) > 34) or (
+                is_ascii_copy and len(card_copy.strip()) > 60
+            ):
+                out_warnings.append(
+                    {
+                        "code": "W_CARD_COPY_LONG",
+                        "message": (
+                            "card_copy 超过建议长度（中文建议 ≤ 30 字，英文 ≤ 55 字符），卡片会自动折行或按标点收句。"
+                            if eff_lang == "zh"
+                            else "card_copy exceeds recommended length (<=55 chars); card may wrap to 3 lines or trim at punctuation."
+                        ),
+                    }
+                )
+        _emit(
+            command="brew.start",
+            ok=True,
+            as_json=as_json,
+            transport=kind,
+            simulated=simulated,
+            data=result,
+            warnings=out_warnings,
+            human_summary=summary,
+        )
+    except Exception as exc:
+        _handle_error("brew.start", exc, as_json=as_json, transport=transport)
+
+
+@brew_app.command("result")
+def cmd_brew_result(
+    brew_id: str = typer.Argument(..., help="冲煮 ID（由 brew start / brew load 返回）。"),
+    wait: float = typer.Option(0.0, "--wait", help="若仍在冲煮中，最多等待 N 秒后再返回。"),
+    render_card: bool = typer.Option(
+        True, "--card/--no-card", help="是否生成 SVG/PNG 冲煮结果卡。"
+    ),
+    export_png: bool = typer.Option(True, "--png/--no-png", help="是否同时导出高清 PNG。"),
+    card_copy: str | None = typer.Option(
+        None, "--card-copy", help="可选：覆盖结果卡上的预计风味一句话。"
+    ),
+    confirm_finished: bool = typer.Option(
+        False,
+        "--confirm-finished",
+        help="用户口头确认中断的冲煮已在机身上完成，结单为 completed（不伪造曲线与时长）。",
+    ),
+    lang: str | None = typer.Option(None, "--lang", help="输出语言: zh | en"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    try:
+        cfg = load_config()
+        eff_lang = _eff_lang(cfg, lang)
+        result = asyncio.run(
+            brew_service.get_brew_result(
+                cfg,
+                brew_id,
+                wait_s=wait,
+                render_card=render_card,
+                export_png=export_png,
+                card_copy=card_copy,
+                confirm_finished=confirm_finished,
+                lang=eff_lang,
+            )
+        )
+        human = result.get("text_card") or ""
+        if result.get("card_png_path"):
+            human += f"\nPNG: {result['card_png_path']}"
+        elif result.get("card_svg_path"):
+            human += f"\nSVG: {result['card_svg_path']}"
+        _emit(
+            command="brew.result",
+            ok=True,
+            as_json=as_json,
+            transport=result.get("transport"),
+            simulated=result.get("simulated"),
+            data=result,
+            warnings=result.get("warnings") or [],
+            human_summary=human or None,
+            raw_human=True,
+        )
+    except Exception as exc:
+        _handle_error("brew.result", exc, as_json=as_json)
+
+
+@brew_app.command("stop")
+def cmd_brew_stop(
     transport: str | None = typer.Option(None, "--transport"),
     address: str | None = typer.Option(None, "--address"),
     scenario: str | None = typer.Option(None, "--scenario"),
+    record_trace: Path | None = typer.Option(
+        None, "--record-trace", help="将 BLE 收发帧保存到 JSONL 文件。"
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
     try:
         cfg = load_config()
         kind, simulated, result = asyncio.run(
-            brew_service.cancel_device_brew(
-                cfg, cli_transport=transport, address=address, scenario=scenario
+            brew_service.stop_active_brew(
+                cfg,
+                cli_transport=transport,
+                address=address,
+                scenario=scenario,
+                record_trace=record_trace,
+            )
+        )
+        _emit(
+            command="brew.stop",
+            ok=True,
+            as_json=as_json,
+            transport=kind,
+            simulated=simulated,
+            data=result,
+        )
+    except Exception as exc:
+        _handle_error("brew.stop", exc, as_json=as_json, transport=transport)
+
+
+@brew_app.command("cancel")
+def cmd_brew_cancel(
+    transport: str | None = typer.Option(None, "--transport"),
+    address: str | None = typer.Option(None, "--address"),
+    scenario: str | None = typer.Option(None, "--scenario"),
+    record_trace: Path | None = typer.Option(
+        None, "--record-trace", help="将 BLE 收发帧保存到 JSONL 文件。"
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    try:
+        cfg = load_config()
+        kind, simulated, result = asyncio.run(
+            brew_service.stop_active_brew(
+                cfg,
+                cli_transport=transport,
+                address=address,
+                scenario=scenario,
+                record_trace=record_trace,
             )
         )
         _emit(
@@ -783,6 +1015,9 @@ def cmd_preset_sync(
     address: str | None = typer.Option(None, "--address"),
     auto_switch_pro: bool = typer.Option(False, "--auto-switch-pro"),
     scenario: str | None = typer.Option(None, "--scenario"),
+    record_trace: Path | None = typer.Option(
+        None, "--record-trace", help="将 BLE 收发帧保存到 JSONL 文件。"
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
     try:
@@ -796,6 +1031,7 @@ def cmd_preset_sync(
                 address=address,
                 auto_switch_pro=auto_switch_pro,
                 scenario=scenario,
+                record_trace=record_trace,
             )
         )
         _emit(
@@ -936,6 +1172,48 @@ def cmd_journal_show(
         _emit(command="journal.show", ok=True, as_json=as_json, data=brew.model_dump(mode="json"))
     except Exception as exc:
         _handle_error("journal.show", exc, as_json=as_json)
+
+
+@journal_app.command("card")
+def cmd_journal_card(
+    brew_id: str = typer.Argument(..., help="历史冲煮 ID。"),
+    output: Path | None = typer.Option(
+        None, "-o", "--output", help="自定义 SVG 输出路径（PNG 同名输出）。"
+    ),
+    export_png: bool = typer.Option(True, "--png/--no-png", help="同时导出 1080x1080 高清 PNG。"),
+    card_copy: str | None = typer.Option(
+        None, "--card-copy", help="可选：设置结果卡预计风味一句话。"
+    ),
+    lang: str | None = typer.Option(None, "--lang", help="输出语言: zh | en"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    try:
+        cfg = load_config()
+        eff_lang = _eff_lang(cfg, lang)
+        result = brew_service.render_journal_card(
+            cfg,
+            brew_id,
+            output_svg=output,
+            export_png=export_png,
+            card_copy=card_copy,
+            lang=eff_lang,
+        )
+        human = result.get("text_card") or ""
+        if result.get("card_png_path"):
+            human += f"\nPNG: {result['card_png_path']}"
+        elif result.get("card_svg_path"):
+            human += f"\nSVG: {result['card_svg_path']}"
+        _emit(
+            command="journal.card",
+            ok=True,
+            as_json=as_json,
+            data=result,
+            warnings=result.get("warnings") or [],
+            human_summary=human or None,
+            raw_human=True,
+        )
+    except Exception as exc:
+        _handle_error("journal.card", exc, as_json=as_json)
 
 
 @journal_app.command("feedback")

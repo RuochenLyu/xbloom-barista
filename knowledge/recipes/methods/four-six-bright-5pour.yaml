@@ -1,6 +1,7 @@
 schema_version: 1
 id: recipe-four-six-bright-5pour
 name: 4:6 改良法 · 酸质明亮五段式
+method_name: "4:6 改良明亮五段"
 device: xbloom-studio
 dripper: omni
 dose_g: 15
@@ -72,6 +73,7 @@ notes: 适合肯尼亚、卢旺达、埃塞水洗等主打活泼果酸的浅烘�
 i18n:
   en:
     name: 4:6 Method Adapted · Bright Acidity 5-Pour
+    method_name: "4:6 Bright 5-Pour"
     target_profile: Lively fruit acidity, crisp citrus lift, and structured sweetness
     rationale: Reverses the first 40% (90 mL) to 55 + 35 mL to emphasize vibrant acidity, paired with three 45 mL strength pulses and a 93→90°C taper.
     notes: Companion to the sweet 4:6 variant; tailored for bright washed African and high-elevation light roasts.

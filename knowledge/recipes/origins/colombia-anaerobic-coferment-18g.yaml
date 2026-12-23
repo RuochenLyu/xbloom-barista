@@ -1,6 +1,7 @@
 schema_version: 1
 id: recipe-colombia-anaerobic-coferment-18g
 name: 哥伦比亚厌氧 / 碳酸浸渍 · 18g 五段果糖型
+method_name: 五段控萃降温
 device: xbloom-studio
 dripper: omni
 dose_g: 18
@@ -73,6 +74,7 @@ notes: Omni 滤杯满载 18 g 高粉量方案，适合哥伦比亚天堂庄园�
 i18n:
   en:
     name: Colombia Anaerobic / CM · 18g 5-Pour Candy Fruit
+    method_name: 5-Pour Controlled
     target_profile: Vibrant raspberry-candy sweetness and juicy tropical fruit without boozy harshness
     rationale: Five equal 54 mL pours (270 mL for 18 g at 1:15) with 120 RPM clarity and center-pour cooling to 87°C keep high-solubility CM/anaerobic lots clean.
     notes: Full 18 g Omni capacity recipe ideal for carbonic maceration, thermal shock, and co-fermented lots.

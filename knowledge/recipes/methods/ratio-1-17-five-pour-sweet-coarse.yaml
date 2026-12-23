@@ -1,6 +1,7 @@
 schema_version: 1
 id: recipe-1-17-five-pour-sweet-coarse
 name: 1:17 五段式 · 粗研磨长闷蒸甜感版
+method_name: 粗研长闷五段
 device: xbloom-studio
 dripper: omni
 dose_g: 15
@@ -74,6 +75,7 @@ notes: 适合细粉偏多的浅/中浅烘日晒或蜜处理豆；若用于高溶
 i18n:
   en:
     name: 1:17 5-Pour · Coarse Grind & Long-Bloom Sweet
+    method_name: Coarse Long-Bloom 5P
     target_profile: Rounded brown-sugar sweetness, low astringency, and a silky lingering finish
     rationale: Coarse grind (66) and 60 RPM minimize fines clogging while a 95°C 50 s bloom compensates thermally, followed by a steep 93→91→89°C taper for a clean finish.
     notes: Great for fines-heavy light/medium-light natural or honey lots; for highly soluble anaerobic beans, drop the first two pours to 88–90°C.

@@ -1,0 +1,834 @@
+"""Lean, high-signal tests for opt-in brew start (8002), active-watch stop signaling,
+UNKNOWN settle, host-restart reconciliation, dedup windows, v6 Brew Result Cards, and 3-step context.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import struct
+import sys
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from typer.testing import CliRunner
+
+from xbloom_barista.cli.main import app
+from xbloom_barista.config import AppConfig
+from xbloom_barista.device.session import (
+    DeviceSession,
+    device_mutex,
+    resolve_lock_path,
+    resolve_stop_file,
+    resolve_stop_result_file,
+)
+from xbloom_barista.device.state_machine import (
+    BrewState,
+    DeviceSafetyState,
+    LinkState,
+    MachineInfoSnapshot,
+)
+from xbloom_barista.domain import spec
+from xbloom_barista.domain.errors import ErrorCode, XBarError
+from xbloom_barista.domain.models import (
+    Bean,
+    BrewExecution,
+    BrewRecord,
+    GrinderConfig,
+    PourStep,
+    Recipe,
+)
+from xbloom_barista.protocol import inspector, xbloom_adapter
+from xbloom_barista.services import brew_service, card_service, journal_service
+from xbloom_barista.storage.journal import JournalStore
+from xbloom_barista.transport.simulator import SimTransport
+from xbloom_barista.validation.validator import compile_recipe
+
+
+def _sample_recipe(
+    *, grinder_enabled: bool = True, pour_count: int = 4, method_name: str | None = None
+) -> Recipe:
+    if pour_count == 6:
+        pours = [
+            PourStep(
+                volume_ml=45,
+                temperature=95 - i // 2,
+                flow_ml_s=3.0,
+                pattern="center" if i in (0, 5) else ("spiral" if i % 2 else "circular"),
+                pause_s=30 if i == 0 else (0 if i == 5 else 15),
+            )
+            for i in range(6)
+        ]
+        ratio = 18.0
+    elif pour_count == 5:
+        pours = [
+            PourStep(volume_ml=45, temperature=93, flow_ml_s=3.0, pattern="center", pause_s=30),
+            PourStep(volume_ml=50, temperature=93, flow_ml_s=3.0, pattern="spiral", pause_s=15),
+            PourStep(volume_ml=55, temperature=92, flow_ml_s=3.0, pattern="circular", pause_s=15),
+            PourStep(volume_ml=50, temperature=91, flow_ml_s=3.0, pattern="spiral", pause_s=15),
+            PourStep(volume_ml=40, temperature=90, flow_ml_s=3.0, pattern="center", pause_s=0),
+        ]
+        ratio = 16.0
+    else:
+        pours = [
+            PourStep(volume_ml=45, temperature=93, flow_ml_s=3.0, pattern="center", pause_s=35),
+            PourStep(volume_ml=65, temperature=92, flow_ml_s=3.1, pattern="spiral", pause_s=15),
+            PourStep(volume_ml=70, temperature=91, flow_ml_s=3.0, pattern="circular", pause_s=15),
+            PourStep(volume_ml=60, temperature=89, flow_ml_s=3.0, pattern="center", pause_s=0),
+        ]
+        ratio = 16.0
+    return Recipe(
+        id=f"v2-test-{'g' if grinder_enabled else 'nog'}-{pour_count}p",
+        name="翡翠庄园绿标钻石山",
+        method_name=method_name,
+        dripper="omni",
+        dose_g=15,
+        ratio=ratio,
+        grinder=GrinderConfig(
+            enabled=grinder_enabled,
+            size=55 if grinder_enabled else None,
+            rpm=100 if grinder_enabled else None,
+        ),
+        pours=pours,
+    )
+
+
+def _make_record(
+    recipe: Recipe,
+    *,
+    brew_id: str = "brew_TEST01",
+    created_at: datetime | None = None,
+    bean_id: str | None = "bean_TEST01",
+    days_off_roast: int | None = 20,
+    status: str = "completed",
+    transport: str = "ble",
+    simulated: bool = False,
+    worker_pid: int | None = None,
+    watch_end_reason: str | None = "brew_completed",
+    reported_water_ml: float | None = None,
+    total_time_s: int | None = None,
+    card_copy: str | None = "预计入口清亮柑橘与红茶香，回甘柔和。",
+) -> BrewRecord:
+    return BrewRecord(
+        id=brew_id,
+        created_at=created_at or datetime(2026, 12, 23, 8, 30, tzinfo=UTC),
+        bean_id=bean_id,
+        days_off_roast=days_off_roast,
+        recipe_id=recipe.id,
+        recipe_hash=f"sha256:{brew_id}",
+        recipe_snapshot=recipe.model_dump(mode="json"),
+        compiled_summary={"wire_total_ml": recipe.total_pour_water_ml},
+        execution=BrewExecution(
+            transport=transport,  # type: ignore[arg-type]
+            simulated=simulated,
+            status=status,  # type: ignore[arg-type]
+            firmware_version="V12.0D.500",
+            device_serial="J15SECRET9999",
+            planned_water_ml=recipe.total_pour_water_ml,
+            reported_water_ml=(
+                float(recipe.total_pour_water_ml)
+                if reported_water_ml is None
+                else reported_water_ml
+            ),
+            total_time_s=total_time_s,
+            start_command_sent=True,
+            start_mode="remote",
+            worker_pid=worker_pid,
+            watch_end_reason=watch_end_reason,
+        ),
+        card_copy=card_copy,
+    )
+
+
+def test_execute_frame_vector_and_firewall_boundaries() -> None:
+    frame = xbloom_adapter.build_execute_frame()
+    assert frame.hex() == "580101421f0c000000017fcf"
+    parsed = inspector.parse_frame(frame)
+    assert parsed.opcode == spec.CMD_EXECUTE and parsed.crc_valid
+
+    for op in ("load", "preset_sync"):
+        with pytest.raises(XBarError) as exc:
+            inspector.assert_safe_frames(
+                [frame], allowed_opcodes=frozenset({spec.CMD_EXECUTE}), operation=op
+            )
+        assert exc.value.code == ErrorCode.E_SAFETY_FORBIDDEN_OPCODE
+
+    inspector.assert_safe_frames(
+        [frame], allowed_opcodes=spec.ALLOWED_START_OPCODES, operation="brew_start"
+    )
+    for bad_op in spec.PERMANENTLY_FORBIDDEN_OPCODES:
+        hdr = b"\x58\x01\x01" + bad_op.to_bytes(2, "little") + (12).to_bytes(4, "little") + b"\x01"
+        bad_frame = hdr + inspector.crc16_kermit(hdr).to_bytes(2, "little")
+        with pytest.raises(XBarError) as exc:
+            inspector.assert_safe_frames(
+                [bad_frame], allowed_opcodes=frozenset({bad_op}), operation="brew_start"
+            )
+        assert exc.value.code == ErrorCode.E_SAFETY_FORBIDDEN_OPCODE
+
+
+async def test_execute_prechecks_cup_removal_low_water_pre_stop_and_silent_ack(
+    tmp_path: Path,
+) -> None:
+    recipe = _sample_recipe()
+    compiled, plan = compile_recipe(recipe)
+
+    # 1. Idle rejected; cup removed (-106g) blocks 8002 + unloads 8017
+    sim = SimTransport(initial_grind=40)
+    async with DeviceSession(sim, command_timeout_s=0.5) as sess:
+        with pytest.raises(XBarError, match="ARMED"):
+            await sess.execute_armed_recipe()
+        await sess.load_recipe(recipe, compiled, plan=plan)
+        sess.state.last_scale_g = -106.0
+        with pytest.raises(XBarError) as exc_cup:
+            await sess.execute_armed_recipe()
+        assert exc_cup.value.code == ErrorCode.E_SAFETY_POLICY
+        assert exc_cup.value.details["unload_acked"] is True
+        assert sim.state.start_opcode_received is False and sim.state.unloaded_via_8017
+
+    # 2. Low water before 8002 raises E_DEVICE_LOW_WATER + unloads 8017
+    sim_lw = SimTransport(initial_grind=40)
+    async with DeviceSession(sim_lw, command_timeout_s=0.5) as sess:
+        await sess.load_recipe(recipe, compiled, plan=plan)
+        sess.state.water_enough = False
+        with pytest.raises(XBarError) as exc_lw:
+            await sess.execute_armed_recipe()
+        assert exc_lw.value.code == ErrorCode.E_DEVICE_LOW_WATER
+        assert sim_lw.state.start_opcode_received is False and sim_lw.state.unloaded_via_8017
+
+    # 3. Pre-8002 stop_file aborts cleanly via 8017 and writes result handshake
+    lock_path = resolve_lock_path(tmp_path, "sim", None)
+    stop_file = resolve_stop_file(lock_path)
+    stop_file.write_text(json.dumps({"request_id": "pre_stop_1"}), encoding="utf-8")
+    sim_stop = SimTransport(initial_grind=40)
+    async with DeviceSession(sim_stop, command_timeout_s=0.5) as sess:
+        await sess.load_recipe(recipe, compiled, plan=plan)
+        with pytest.raises(XBarError) as exc_stop:
+            await sess.execute_armed_recipe(stop_file=stop_file)
+        assert exc_stop.value.details["stop_requested"] is True
+        assert sim_stop.state.start_opcode_received is False and sim_stop.state.unloaded_via_8017
+    stop_res = json.loads(resolve_stop_result_file(lock_path).read_text(encoding="utf-8"))
+    assert (
+        stop_res["request_id"] == "pre_stop_1" and stop_res["opcode_sent"] == spec.CMD_QUIT_RECIPE
+    )
+
+    # 4. Auto-tare 0.0g allowed; silent ACK without 40502/activity sets confirmed_running=False
+    class _SilentAckSim(SimTransport):
+        async def _emit_simulated_brew_run(self) -> None:
+            return
+
+    sim_tare = SimTransport(initial_grind=40)
+    async with DeviceSession(sim_tare, command_timeout_s=0.5) as sess:
+        await sess.load_recipe(recipe, compiled, plan=plan)
+        sess.state.last_scale_g = 0.0
+        outcome = await sess.execute_armed_recipe()
+        assert outcome.opcode_sent == spec.CMD_EXECUTE and outcome.confirmed_running
+
+    sim_silent = _SilentAckSim(initial_grind=40)
+    async with DeviceSession(sim_silent, command_timeout_s=0.5) as sess:
+        await sess.load_recipe(recipe, compiled, plan=plan)
+        outcome = await sess.execute_armed_recipe()
+        assert outcome.acknowledged and not outcome.confirmed_running
+
+
+async def test_active_watch_stop_signaling_failure_safety_and_silence_timeout(
+    tmp_path: Path,
+) -> None:
+    cfg = AppConfig(home_dir=tmp_path / "stop_home", allow_remote_start=True)
+    lock_path = resolve_lock_path(cfg.home_dir, "sim", None)
+    stop_file = resolve_stop_file(lock_path)
+    recipe = _sample_recipe()
+    compiled, plan = compile_recipe(recipe)
+
+    # 1. Failed 40519 inside watch MUST raise (never fake cancelled=True); retry succeeds
+    sim = SimTransport(initial_grind=40, scenario="stall-on-start")
+    async with DeviceSession(sim, command_timeout_s=0.3) as sess:
+        await sess.load_recipe(recipe, compiled, plan=plan)
+        await sess.execute_armed_recipe()
+
+        fail_once = {"fail": True}
+        orig_cancel = sess.cancel_brew
+
+        async def _flaky_cancel() -> int:
+            if fail_once["fail"]:
+                fail_once["fail"] = False
+                raise XBarError(ErrorCode.E_COMMAND_TIMEOUT, "simulated 40519 failure")
+            return await orig_cancel()
+
+        sess.cancel_brew = _flaky_cancel  # type: ignore[method-assign]
+        with device_mutex(lock_path):
+            watch_task = asyncio.create_task(sess.watch_events(duration_s=3.0, stop_file=stop_file))
+            await asyncio.sleep(0.05)
+            with pytest.raises(XBarError) as exc_fail:
+                await brew_service.stop_active_brew(cfg, cli_transport="sim", signal_timeout_s=1.0)
+            assert exc_fail.value.details.get("cancelled") is False and not watch_task.done()
+
+            _, _, ok_res = await brew_service.stop_active_brew(
+                cfg, cli_transport="sim", signal_timeout_s=1.0
+            )
+            assert ok_res["cancelled"] is True and ok_res["acknowledged"] is True
+            summary = await watch_task
+            assert (
+                summary.end_reason == "stop_requested"
+                and spec.CMD_BREW_STOP in sim.state.received_opcodes
+            )
+
+    # 2. Silence timeout marks link_lost; unresponsive lock holder fails stop loudly
+    sim_sil = SimTransport(initial_grind=40, scenario="stall-on-start")
+    async with DeviceSession(sim_sil, command_timeout_s=0.5) as sess:
+        await sess.load_recipe(recipe, compiled, plan=plan)
+        await sess.execute_armed_recipe()
+        sil_sum = await sess.watch_events(duration_s=1.5, silence_timeout_s=0.15)
+    assert sil_sum.end_reason == "link_lost" and sil_sum.final_brew_state == BrewState.UNKNOWN
+
+    with device_mutex(lock_path), pytest.raises(XBarError) as exc_to:
+        await brew_service.stop_active_brew(cfg, cli_transport="sim", signal_timeout_s=0.3)
+    assert exc_to.value.details.get("cancelled") is False
+
+
+async def test_background_worker_telemetry_privacy_and_v1_compat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home_dir = tmp_path / "bg_home"
+    home_dir.mkdir(parents=True, exist_ok=True)
+    (home_dir / "config.toml").write_text("allow_remote_start = true\n", encoding="utf-8")
+    monkeypatch.setenv("XBAR_HOME", str(home_dir))
+
+    cfg = AppConfig(home_dir=home_dir, allow_remote_start=True)
+    recipe = _sample_recipe()
+    _, simulated, started = await brew_service.start_brew_on_device(
+        cfg,
+        recipe.model_dump(mode="json"),
+        cli_transport="sim",
+        background=True,
+        card_copy="预计入口清亮柑橘与红茶香。",
+        export_png=False,
+    )
+    assert simulated and started["start_command_sent"] and started["background_watching"]
+
+    res = await brew_service.get_brew_result(cfg, started["brew_id"], wait_s=5.0, export_png=False)
+    assert res["in_progress"] is False and res["status"] == "completed" and res["card_generated"]
+    assert Path(res["card_svg_path"]).is_file()
+
+    store = JournalStore(cfg)
+    events = store.read_telemetry(started["brew_id"])
+    assert len(events) >= 3 and all(isinstance(ev.get("t_ms"), (int, float)) for ev in events)
+    assert all("serial" not in ev for ev in events)
+
+    # Legacy schema_version=1 BrewRecord YAML still loads cleanly
+    legacy_path = cfg.brews_dir / "2026" / "12" / "brew_LEGACY0001.yaml"
+    legacy_path.parent.mkdir(parents=True, exist_ok=True)
+    legacy_path.write_text(
+        yaml.safe_dump(
+            {
+                "schema_version": 1,
+                "id": "brew_LEGACY0001",
+                "created_at": datetime.now(UTC).isoformat(),
+                "bean_id": None,
+                "days_off_roast": None,
+                "recipe_id": recipe.id,
+                "recipe_hash": "sha256:legacy",
+                "recipe_snapshot": recipe.model_dump(mode="json"),
+                "compiled_summary": {"wire_total_ml": 240},
+                "execution": {
+                    "transport": "ble",
+                    "simulated": False,
+                    "status": "completed",
+                    "planned_water_ml": 240,
+                    "reported_water_ml": 238.0,
+                    "start_command_sent": False,
+                },
+                "tasting": None,
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+    loaded = store.get_brew("brew_LEGACY0001")
+    assert loaded.schema_version == 1 and loaded.execution.start_mode == "manual"
+
+
+async def test_unknown_state_settle_and_diagnostic_safety_boundary() -> None:
+    recipe = _sample_recipe()
+    compiled, plan = compile_recipe(recipe)
+
+    class _TransitionalUnknownSim(SimTransport):
+        def __init__(self, *, settle_on_handshake: int | None) -> None:
+            super().__init__(initial_grind=40)
+            self._settle_on_handshake = settle_on_handshake
+
+        def _build_machine_info_frame(self) -> bytes:
+            parsed = inspector.parse_frame(super()._build_machine_info_frame())
+            buf = bytearray(parsed.payload)
+            buf[42] = (
+                99
+                if (
+                    self._settle_on_handshake is None
+                    or self.state.handshake_count < self._settle_on_handshake
+                )
+                else 1
+            )
+            return inspector.build_inbound_frame(spec.NOTIFY_MACHINE_INFO, bytes(buf))
+
+    # 1. Transitional UNKNOWN settling on 2nd 8100 succeeds
+    sim_ok = _TransitionalUnknownSim(settle_on_handshake=2)
+    async with DeviceSession(sim_ok, command_timeout_s=0.5) as sess:
+        assert sess.state.brew == BrewState.UNKNOWN and sess.state.ui_state == 99
+        outcome = await sess.load_recipe(recipe, compiled, plan=plan)
+        assert outcome.state.brew == BrewState.ARMED and sim_ok.state.handshake_count >= 2
+
+    # 2. Persistent UNKNOWN refuses with retryable=True, real ui_state, and ZERO write opcodes
+    sim_stuck = _TransitionalUnknownSim(settle_on_handshake=None)
+    async with DeviceSession(sim_stuck, command_timeout_s=0.5) as sess:
+        with pytest.raises(XBarError) as exc_stuck:
+            await sess.load_recipe(recipe, compiled, plan=plan)
+        assert exc_stuck.value.code == ErrorCode.E_SAFETY_POLICY and exc_stuck.value.retryable
+        assert "ui_state=99" in exc_stuck.value.message
+        assert "no verified MachineInfo" not in exc_stuck.value.message
+    write_ops = {
+        spec.CMD_BYPASS_DOSE,
+        spec.CMD_SET_CUP,
+        spec.CMD_RECIPE_GRIND,
+        spec.CMD_RECIPE_NO_GRIND,
+        spec.CMD_EXECUTE,
+    }
+    assert not (set(sim_stuck.state.received_opcodes) & write_ops)
+
+    # 3. Missing 40521 vs ui_state=36 brew-finished hint
+    with pytest.raises(XBarError, match=r"no verified MachineInfo \(40521\)"):
+        DeviceSafetyState(link=LinkState.READY).assert_can_load()
+
+    st36 = DeviceSafetyState(link=LinkState.READY)
+    st36.apply_machine_info(
+        MachineInfoSnapshot(
+            seq=1,
+            received_at_monotonic=0.0,
+            serial="J15TEST",
+            firmware_version="V12.0D.500",
+            mode="pro",
+            water_enough=True,
+            water_source="tank",
+            ui_state=36,
+        )
+    )
+    with pytest.raises(XBarError) as exc_36:
+        st36.assert_can_load()
+    assert exc_36.value.code == ErrorCode.E_DEVICE_BUSY and "ui_state=36" in (
+        exc_36.value.hint or ""
+    )
+
+
+async def test_host_restart_reconciliation_dedup_windows_and_confirm_finished(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = AppConfig(home_dir=tmp_path / "restart_home", allow_remote_start=True)
+    store = JournalStore(cfg)
+    recipe_a = _sample_recipe(method_name="四段阶梯降温")
+    recipe_b = _sample_recipe(pour_count=5, method_name="五段均衡冲煮")
+    now = datetime.now(UTC)
+    monkeypatch.setattr(brew_service, "_system_boot_time_utc", lambda: now - timedelta(seconds=30))
+
+    # 1. Pre-boot brew with PID reuse MUST reconcile to unknown + host_restarted + worker_pid=None
+    rec_recent = _make_record(
+        recipe_a,
+        brew_id="brew_RESTART01",
+        created_at=now - timedelta(seconds=60),
+        bean_id="bean_A",
+        status="brewing",
+        transport="sim",
+        simulated=True,
+        worker_pid=os.getpid(),  # alive PID reused after reboot
+        watch_end_reason=None,
+        reported_water_ml=0.0,
+    )
+    store.save_brew(rec_recent)
+    reconciled = brew_service.reconcile_stale_brew_record(cfg, store, rec_recent)
+    assert reconciled.execution.status == "unknown"
+    assert reconciled.execution.watch_end_reason == "host_restarted"
+    assert reconciled.execution.worker_pid is None
+
+    # 2. Within window, starting a DIFFERENT bean is blocked truthfully without --again shortcut
+    bean_b = {
+        "name": "柠檬树庄园 黄帕卡马拉",
+        "origin": "尼加拉瓜",
+        "process": "蜜处理",
+        "roast_level": "light",
+    }
+    _, _, blocked = await brew_service.start_brew_on_device(
+        cfg,
+        recipe_b.model_dump(mode="json"),
+        raw_bean=bean_b,
+        cli_transport="sim",
+        export_png=False,
+    )
+    assert blocked["deduplicated"] and not blocked["brew_started"]
+    assert blocked["dedup_reason"] == "uncertain_brew"
+    assert "--confirm-finished" in blocked["next_step"] and "--again" not in blocked["next_step"]
+
+    # 3. --confirm-finished closes record, preserves host_restarted, records audit flag, unblocks Cup #2
+    confirmed = await brew_service.get_brew_result(
+        cfg, "brew_RESTART01", confirm_finished=True, export_png=False
+    )
+    assert confirmed["status"] == "completed" and confirmed["user_confirmed_finished"] is True
+    assert confirmed["watch_end_reason"] == "host_restarted" and not confirmed["share_recommended"]
+
+    _, _, cup2 = await brew_service.start_brew_on_device(
+        cfg,
+        recipe_b.model_dump(mode="json"),
+        raw_bean=bean_b,
+        cli_transport="sim",
+        export_png=False,
+    )
+    assert cup2["brew_started"] and not cup2["deduplicated"]
+    assert cup2["estimated_total_s"] == recipe_b.estimated_brew_time_s
+
+    # 4. Past-window unknown brew does NOT block a different bean AND does NOT mask recent completed same-bean dedup
+    store.save_brew(
+        _make_record(
+            recipe_a,
+            brew_id="brew_OLDUNK01",
+            created_at=now - timedelta(seconds=600),
+            bean_id="bean_OLD",
+            status="unknown",
+            transport="sim",
+            simulated=True,
+            watch_end_reason="host_restarted",
+        )
+    )
+    bean_c = {"name": "古吉罕贝拉 Buku Abel", "origin": "埃塞俄比亚", "process": "日晒"}
+    _, _, cup3 = await brew_service.start_brew_on_device(
+        cfg,
+        recipe_a.model_dump(mode="json"),
+        raw_bean=bean_c,
+        cli_transport="sim",
+        export_png=False,
+    )
+    assert cup3["brew_started"] and not cup3["deduplicated"]
+
+    _, _, cup3_dup = await brew_service.start_brew_on_device(
+        cfg,
+        recipe_a.model_dump(mode="json"),
+        raw_bean=bean_c,
+        cli_transport="sim",
+        export_png=False,
+    )
+    assert cup3_dup["deduplicated"] and cup3_dup["dedup_reason"] == "recent_same_brew"
+
+    # 5. 3-day-old unknown brew must NOT be mislabeled host_restarted on today's reboot
+    rec_3d = _make_record(
+        recipe_a,
+        brew_id="brew_OLD3D01",
+        created_at=now - timedelta(days=3),
+        status="unknown",
+        transport="sim",
+        simulated=True,
+        watch_end_reason=None,
+    )
+    store.save_brew(rec_3d)
+    assert (
+        brew_service.reconcile_stale_brew_record(cfg, store, rec_3d).execution.watch_end_reason
+        is None
+    )
+
+    # 6. Concise in-progress result omits bulky summary & warns if --confirm-finished is ignored
+    rec_live = _make_record(
+        recipe_b,
+        brew_id="brew_LIVE01",
+        created_at=now - timedelta(seconds=10),
+        status="brewing",
+        worker_pid=os.getpid(),
+        watch_end_reason=None,
+        reported_water_ml=95.0,
+    )
+    store.save_brew(rec_live)
+    live = await brew_service.get_brew_result(cfg, "brew_LIVE01", wait_s=0.0, confirm_finished=True)
+    assert live["in_progress"] and "summary" not in live and live["reported_water_ml"] == 95.0
+    assert any(w.get("code") == "W_CONFIRM_FINISHED_IGNORED_ACTIVE" for w in live["warnings"])
+
+    # 7. Uncertain 8002 timeout persists dedup guard against blind retry
+    async def _raise_timeout(self: Any, *, stop_file: Any = None) -> Any:
+        raise XBarError(
+            ErrorCode.E_COMMAND_TIMEOUT, "uncertain 8002", details={"brew_may_be_running": True}
+        )
+
+    monkeypatch.setattr(DeviceSession, "execute_armed_recipe", _raise_timeout)
+    bean_d = {"name": "耶加沃卡", "origin": "埃塞俄比亚", "process": "水洗"}
+    with pytest.raises(XBarError, match="uncertain 8002"):
+        await brew_service.start_brew_on_device(
+            cfg,
+            recipe_a.model_dump(mode="json"),
+            raw_bean=bean_d,
+            cli_transport="sim",
+            export_png=False,
+        )
+    _, _, blocked_retry = await brew_service.start_brew_on_device(
+        cfg,
+        recipe_a.model_dump(mode="json"),
+        raw_bean=bean_d,
+        cli_transport="sim",
+        export_png=False,
+    )
+    assert blocked_retry["deduplicated"] and not blocked_retry["start_command_sent"]
+
+
+def test_brew_result_card_v6_duration_states_typography_privacy_and_en(tmp_path: Path) -> None:
+    bean = Bean(
+        id="bean_PACA",
+        name="柠檬树庄园 黄帕卡马拉",
+        origin="尼加拉瓜",
+        process="蜜处理",
+        roast_level="light",
+        tasting_notes=["橘子", "杏子", "红糖"],
+    )
+    recipe = _sample_recipe(grinder_enabled=True, pour_count=5, method_name="五段均衡冲煮")
+    telem = [
+        {"cmd": 40506, "t_ms": 10000.0},
+        {"cmd": 40507, "t_ms": 44600.0},
+        {"cmd": 40510, "t_ms": 50000.0},
+        {"cmd": 40523, "water_ml": 0.0, "t_ms": 50000.0},
+        {"cmd": 40523, "water_ml": 45.0, "t_ms": 65000.0},
+        {"cmd": 40510, "t_ms": 114200.0},
+        {"cmd": 40523, "water_ml": 95.0, "t_ms": 131000.0},
+        {"cmd": 40510, "t_ms": 145200.0},
+        {"cmd": 40523, "water_ml": 150.0, "t_ms": 163000.0},
+        {"cmd": 40510, "t_ms": 173200.0},
+        {"cmd": 40523, "water_ml": 200.0, "t_ms": 190000.0},
+        {"cmd": 40510, "t_ms": 201200.0},
+        {"cmd": 40523, "water_ml": 240.0, "t_ms": 218000.0},
+        {"cmd": 40511, "t_ms": 218000.0},
+        {"cmd": 40512, "t_ms": 240600.0},
+        {"cmd": 40523, "water_ml": 240.0, "t_ms": 243100.0},  # +2.5s settle tail excluded
+    ]
+
+    def _assert_v6(svg: str) -> None:
+        assert set(re.findall(r'font-size="(\d+)"', svg)) <= {"72", "36", "28"}
+        assert 'text-anchor="middle"' not in svg and 'text-anchor="end"' not in svg
+        assert "<tspan" not in svg and "J15SECRET9999" not in svg and "V12.0D.500" not in svg
+
+    # 1. Completed real brew: exact 40512 duration (190.6s = 3分11秒), 3-line wrap, balanced cream, PNG
+    long_copy = "预计入口是饱满的热带果汁与李子果甜，中段浮现乌龙茶香，尾韵带柔和红糖甜感。"
+    rec_done = _make_record(recipe, bean_id=bean.id, total_time_s=232, card_copy=long_copy)
+    svg_done, png_done = tmp_path / "done.svg", tmp_path / "done.png"
+    out_done = card_service.generate_brew_card(
+        rec_done,
+        svg_path=svg_done,
+        png_path=png_done,
+        bean=bean,
+        telemetry_events=telem,
+        export_png=(sys.platform == "darwin"),
+    )
+    assert out_done["card_generated"] and out_done["share_recommended"]
+    assert out_done["summary"].actual_duration_s == pytest.approx(190.6, abs=0.1)
+    assert recipe.estimated_brew_time_s > recipe.estimated_pour_time_s
+    done_svg = svg_done.read_text(encoding="utf-8")
+    _assert_v6(done_svg)
+    assert "3 分 11 秒" in done_svg and "五段均衡冲煮" in done_svg and "…" not in done_svg
+    assert 'y="882.0"' in done_svg and 'y="1024.0"' in done_svg
+    if sys.platform == "darwin":
+        assert struct.unpack(">II", Path(out_done["png_path"]).read_bytes()[16:24]) == (1080, 1080)
+
+    # 2. Partial host-restarted (zero pours vs mid-pour) preserves card_copy & sets share_recommended=False
+    rec_part = _make_record(
+        recipe,
+        bean_id=bean.id,
+        status="unknown",
+        total_time_s=20,
+        watch_end_reason="host_restarted",
+        card_copy="预计入口清亮，带有成熟黄桃与柑橘微酸。",
+    )
+    out_p0 = card_service.generate_brew_card(
+        rec_part,
+        svg_path=tmp_path / "p0.svg",
+        bean=bean,
+        telemetry_events=[*telem[:2], {"cmd": 40523, "water_ml": 0.0, "t_ms": 15000.0}],
+        export_png=False,
+    )
+    assert out_p0["card_generated"] and not out_p0["share_recommended"]
+    assert out_p0["summary"].actual_duration_s is None
+    p0_svg = (tmp_path / "p0.svg").read_text(encoding="utf-8")
+    _assert_v6(p0_svg)
+    assert (
+        "电脑重启，注水过程未记录" in p0_svg and "预计入口清亮" in p0_svg and "计划水量" in p0_svg
+    )
+
+    card_service.generate_brew_card(
+        rec_part,
+        svg_path=tmp_path / "pmid.svg",
+        bean=bean,
+        telemetry_events=telem[:6],
+        export_png=False,
+    )
+    assert "电脑重启，后半段未记录" in (tmp_path / "pmid.svg").read_text(encoding="utf-8")
+
+    # 3. Simulated, hot-water-only, aborted, 6-pour XML escape, and English rendering
+    card_service.generate_brew_card(
+        _make_record(recipe, simulated=True, transport="sim"),
+        svg_path=tmp_path / "sim.svg",
+        bean=bean,
+        telemetry_events=telem,
+        export_png=False,
+    )
+    sim_svg = (tmp_path / "sim.svg").read_text(encoding="utf-8")
+    _assert_v6(sim_svg)
+    assert "模拟演示，不是真实冲煮。" in sim_svg
+    bg_m = re.search(r'<rect width="1080" height="592" fill="(#[0-9A-F]{6})"/>', sim_svg)
+    assert bg_m and card_service.contrast_ratio(card_service.SOFT, bg_m.group(1)) >= 5.2
+
+    out_water = card_service.generate_brew_card(
+        _make_record(_sample_recipe(grinder_enabled=False)),
+        svg_path=tmp_path / "water.svg",
+        bean=bean,
+        telemetry_events=telem,
+        export_png=False,
+    )
+    assert "热水试运行，没有放咖啡粉。" in (tmp_path / "water.svg").read_text(encoding="utf-8")
+    assert "—粉" in out_water["text_card"]
+
+    out_abort = card_service.generate_brew_card(
+        _make_record(recipe, status="aborted"),
+        svg_path=tmp_path / "aborted.svg",
+        bean=bean,
+        telemetry_events=telem[:3],
+        export_png=False,
+    )
+    assert not out_abort["card_generated"] and not (tmp_path / "aborted.svg").exists()
+
+    card_service.generate_brew_card(
+        _make_record(_sample_recipe(pour_count=6)),
+        svg_path=tmp_path / "six.svg",
+        bean=Bean(id="bean_X", name="A&B <Geisha> Aricha", origin="埃塞俄比亚", process="日晒"),
+        telemetry_events=telem,
+        export_png=False,
+        lang="en",
+    )
+    six_svg = (tmp_path / "six.svg").read_text(encoding="utf-8")
+    _assert_v6(six_svg)
+    assert (
+        "A&amp;B &lt;Geisha&gt;" in six_svg and ">Ethiopia<" in six_svg and ">Natural<" in six_svg
+    )
+    assert six_svg.count(">45 mL<") == 2
+
+    # 4. Widow avoidance & clause-boundary trim
+    assert card_service._wrap_prose(long_copy, 36, 612.0, max_lines=3) == [
+        "预计入口是饱满的热带果汁与李子果甜，",
+        "中段浮现乌龙茶香，",
+        "尾韵带柔和红糖甜感。",
+    ]
+    trimmed = card_service._wrap_prose(
+        "预计入口清亮多汁，带有柑橘和杏子果香，中段甜润扎实，尾韵绵长，冷却后还有蜂蜜回甘。",
+        36,
+        612.0,
+        max_lines=2,
+    )
+    assert len(trimmed) == 2 and trimmed[-1].endswith("。") and not trimmed[-1].endswith("…")
+
+
+def test_context_three_step_bean_dedup_aliases_iced_and_compact_cli(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home_dir = tmp_path / "ctx_home"
+    home_dir.mkdir(parents=True, exist_ok=True)
+    (home_dir / "config.toml").write_text("allow_remote_start = true\n", encoding="utf-8")
+    monkeypatch.setenv("XBAR_HOME", str(home_dir))
+    monkeypatch.setenv("XB_TRANSPORT", "sim")
+    cfg = AppConfig(home_dir=home_dir, allow_remote_start=True)
+
+    # 1. Bean dedup + alias priority (canonical beats alias with conflict warning) + unknown field warning
+    norm, warns = journal_service.normalize_bean_input(
+        {
+            "name": "测试豆",
+            "country": "旧国",
+            "origin": "玻利维亚",
+            "variety": "卡杜拉",
+            "flavor_notes": "橘子/杏子/红糖",
+            "extra_ignored": "ok",
+        }
+    )
+    assert norm["origin"] == "玻利维亚" and norm["varietal"] == "卡杜拉"
+    assert norm["tasting_notes"] == ["橘子", "杏子", "红糖"]
+    warn_codes = {w["code"] for w in warns}
+    assert {"W_BEAN_ALIAS_CONFLICT", "W_BEAN_UNKNOWN_FIELDS_IGNORED"} <= warn_codes
+
+    b1 = journal_service.add_bean(
+        cfg, {"name": "翡翠庄园绿标钻石山", "origin": "巴拿马", "roast_date": "2026-12-02"}
+    )
+    b2 = journal_service.add_bean(cfg, {"name": "翡翠庄园绿标钻石山", "origin": "巴拿马"})
+    assert b1.id == b2.id
+
+    # 2. Origin ranking + honest adjustment_reason (unmatched origin never claims '产区') + sweet/iced scaling
+    ctx_eth = journal_service.build_agent_context(
+        cfg,
+        raw_bean={
+            "name": "耶加雪菲沃卡",
+            "origin": "埃塞俄比亚",
+            "process": "水洗",
+            "roast_level": "light",
+        },
+        verbose=True,
+    )
+    assert ctx_eth["recommended_recipes"][0]["id"] == "recipe-ethiopia-yirgacheffe-floral"
+
+    ctx_bolivia = journal_service.build_agent_context(
+        cfg,
+        raw_bean={
+            "name": "玻利维亚庄园",
+            "origin": "玻利维亚",
+            "process": "蜜处理",
+            "roast_level": "light",
+        },
+    )
+    assert "产区" not in ctx_bolivia["plan"]["adjustment_reason"]
+
+    ctx_sweet = journal_service.build_agent_context(
+        cfg, bean_id=ctx_eth["bean"]["id"], goal="sweet", dose_g=18
+    )
+    assert ctx_sweet["plan"]["dose_g"] == 18 and ctx_sweet["plan"]["ratio"] <= 15.0
+
+    ctx_iced = journal_service.build_agent_context(
+        cfg, bean_id=ctx_eth["bean"]["id"], dose_g=18, iced=True
+    )
+    assert ctx_iced["plan"]["ice_g"] == 120
+
+    # 3. CLI `xbar context` compact default vs `--verbose`, plus non-blocking `W_CARD_COPY_LONG` on `brew start`
+    runner = CliRunner()
+    bean_yaml = (
+        "name: 柠檬树庄园 黄帕卡马拉\norigin: 尼加拉瓜\nvariety: 黄帕卡马拉\n"
+        "process: 蜜处理\nroast_level: light\nflavor_notes: 橘子/杏子/红糖\nextra_note: ignored\n"
+    )
+    r_compact = runner.invoke(app, ["context", "--bean-file", "-", "--json"], input=bean_yaml)
+    assert r_compact.exit_code == 0, r_compact.stdout
+    env_c = json.loads(r_compact.stdout)
+    assert len(r_compact.stdout) < 4500 and "recommended_recipes" not in env_c["data"]
+    assert (
+        "recipe" not in env_c["data"]["plan"]
+        and Path(env_c["data"]["plan"]["recipe_path"]).is_file()
+    )
+    assert any(w.get("code") == "W_BEAN_UNKNOWN_FIELDS_IGNORED" for w in env_c["warnings"])
+
+    r_verbose = runner.invoke(
+        app, ["context", "--bean-file", "-", "--verbose", "--json"], input=bean_yaml
+    )
+    env_v = json.loads(r_verbose.stdout)
+    assert "recommended_recipes" in env_v["data"] and "recipe" in env_v["data"]["plan"]
+
+    r_start = runner.invoke(
+        app,
+        [
+            "brew",
+            "start",
+            env_c["data"]["plan"]["recipe_path"],
+            "--transport",
+            "sim",
+            "--card-copy",
+            "入口预计是清晰干净的橘子、杏子果香与明亮果酸，尾韵带柔和红糖甜感，整体清甜利落。",
+            "--json",
+        ],
+    )
+    assert r_start.exit_code == 0, r_start.stdout
+    env_s = json.loads(r_start.stdout)
+    assert env_s["data"]["brew_started"] and isinstance(env_s["data"]["estimated_total_s"], int)
+    assert any(w.get("code") == "W_CARD_COPY_LONG" for w in env_s["warnings"])

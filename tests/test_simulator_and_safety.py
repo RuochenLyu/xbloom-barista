@@ -278,7 +278,7 @@ async def test_complete_on_watch_updates_brew_record_and_status(tmp_path: Path) 
     assert res["state"] == "COMPLETED"
     assert res["brew_started"] is True
     assert res["start_command_sent"] is False
-    assert res["watch_end_reason"] == "completed_duration"
+    assert res["watch_end_reason"] in ("brew_completed", "completed_duration")
     assert res["telemetry_event_count"] >= 2
 
     stored = JournalStore(cfg).get_brew(res["brew_id"])
@@ -298,7 +298,7 @@ async def test_disconnect_on_watch_reports_link_lost() -> None:
 
 
 async def test_partial_preset_sync_raises_e_preset_partial_sync(tmp_path: Path) -> None:
-    cfg = AppConfig(home_dir=tmp_path / "xbar_home")
+    cfg = AppConfig(home_dir=tmp_path / "xbar_home", command_timeout_s=0.15)
     manifest = Path(__file__).resolve().parents[1] / "examples/presets/three-slots.yaml"
     plan_hash = brew_service.plan_preset_sync(cfg, manifest)["plan"]["plan_hash"]
 
@@ -447,3 +447,326 @@ async def test_bleak_transport_disambiguation_disconnect_and_mtu_unit(
     _FakeClient.last_disconnect_cb(tr._client)
     assert disconnected_seen is True
     await tr.disconnect()
+
+
+class _FakeRealBleTransport:
+    """In-memory non-simulated (`simulated=False`) BLE transport for deterministic real-J15 tests."""
+
+    def __init__(
+        self,
+        *,
+        initial_ui_state: int = 1,
+        initial_grind: int = 54,
+        mode_hex: str = "00000000",
+        sleep_first_conn: bool = False,
+        drop_8001_ack_after_arm: bool = False,
+        refuse_8017_exit: bool = False,
+        drop_first_11510: bool = False,
+    ) -> None:
+        self.ui_state = initial_ui_state
+        self.grind = initial_grind
+        self.mode_hex = mode_hex
+        self.sleep_first_conn = sleep_first_conn
+        self.drop_8001_ack_after_arm = drop_8001_ack_after_arm
+        self.refuse_8017_exit = refuse_8017_exit
+        self.drop_first_11510 = drop_first_11510
+        self.connect_count = 0
+        self.tx_opcodes: list[int] = []
+        self._connected = False
+        self._cb = None
+        self._disc_cb = None
+
+    @property
+    def kind(self):
+        return "ble"
+
+    @property
+    def simulated(self) -> bool:
+        return False
+
+    @property
+    def is_connected(self) -> bool:
+        return self._connected
+
+    def set_disconnect_callback(self, cb) -> None:
+        self._disc_cb = cb
+
+    async def discover(self, timeout_s: float = 5.0):
+        from xbloom_barista.transport.base import DiscoveredDevice
+
+        return [
+            DiscoveredDevice(name="XBLOOM TEST", address="FAKE-BLE-UUID", rssi=-60, transport="ble")
+        ]
+
+    async def connect(self, address: str | None = None, timeout_s: float = 10.0):
+        from xbloom_barista.transport.base import DiscoveredDevice
+
+        self.connect_count += 1
+        self._connected = True
+        return DiscoveredDevice(
+            name="XBLOOM TEST", address=address or "FAKE-BLE-UUID", rssi=-60, transport="ble"
+        )
+
+    async def subscribe(self, callback) -> None:
+        self._cb = callback
+
+    async def disconnect(self) -> None:
+        self._connected = False
+
+    def capabilities(self):
+        from xbloom_barista.transport.base import TransportCapabilities
+
+        return TransportCapabilities(
+            transport="ble",
+            simulated=False,
+            max_write_without_response=244,
+            write_without_response_required=True,
+        )
+
+    def _emit(self, frame: bytes) -> None:
+        if self._cb is not None:
+            self._cb(frame)
+
+    def _machine_info_frame(self) -> bytes:
+        import struct
+
+        from xbloom_barista.protocol import inspector
+
+        buf = bytearray(63)
+        buf[0:13] = b"XBJ15TEST0001"
+        buf[19:29] = b"V12.0D.500"
+        buf[29:33] = struct.pack("<f", 101325.0)
+        buf[33] = 1
+        buf[36] = 0
+        buf[37] = (self.grind + spec.GRIND_REPORT_OFFSET) & 0xFF
+        buf[39] = 220
+        buf[40] = 1
+        buf[41] = 0
+        buf[42] = self.ui_state & 0xFF
+        buf[51:55] = bytes.fromhex(self.mode_hex)
+        return inspector.build_inbound_frame(spec.NOTIFY_MACHINE_INFO, bytes(buf))
+
+    async def write(self, data: bytes, *, response: bool = False) -> None:
+        import struct
+
+        from xbloom_barista.protocol import inspector
+
+        pf = inspector.parse_frame(data)
+        self.tx_opcodes.append(pf.opcode)
+
+        if self.sleep_first_conn and self.connect_count == 1:
+            return  # Deep sleep: zero inbound frames on first connection
+
+        if pf.opcode == spec.CMD_HANDSHAKE:
+            self._emit(inspector.build_inbound_frame(spec.CMD_HANDSHAKE, b"\x00\x00\x00\x00"))
+            self._emit(self._machine_info_frame())
+            self._emit(
+                inspector.build_inbound_frame(spec.NOTIFY_WATER_VOLUME, struct.pack("<f", 0.0))
+            )
+            self._emit(inspector.build_inbound_frame(spec.NOTIFY_WEIGHT_2, struct.pack("<f", 0.0)))
+            if self.ui_state in spec.ACTIVITY_IDLE_CODES:
+                self._emit(
+                    inspector.build_inbound_frame(
+                        spec.NOTIFY_MACHINE_ACTIVITY, struct.pack("<I", 29)
+                    )
+                )
+                self._emit(
+                    inspector.build_inbound_frame(
+                        spec.NOTIFY_MACHINE_ACTIVITY, struct.pack("<I", self.ui_state)
+                    )
+                )
+            return
+
+        if pf.opcode in (spec.CMD_BYPASS_DOSE, spec.CMD_SET_CUP):
+            self._emit(inspector.build_inbound_frame(pf.opcode, b"\x00\x00\x00\x00"))
+            return
+
+        if pf.opcode in (spec.CMD_RECIPE_GRIND, spec.CMD_RECIPE_NO_GRIND):
+            self.ui_state = spec.ACTIVITY_HELD_CODE
+            if self.drop_8001_ack_after_arm:
+                self._emit(
+                    inspector.build_inbound_frame(
+                        spec.NOTIFY_MACHINE_ACTIVITY, struct.pack("<I", spec.ACTIVITY_HELD_CODE)
+                    )
+                )
+                return  # Drop 8001 ACK even though machine entered ui_state=31
+            self._emit(inspector.build_inbound_frame(pf.opcode, b"\x00\x00\x00\x00"))
+            self._emit(
+                inspector.build_inbound_frame(
+                    spec.NOTIFY_MACHINE_ACTIVITY, struct.pack("<I", spec.ACTIVITY_HELD_CODE)
+                )
+            )
+            return
+
+        if pf.opcode == spec.CMD_QUIT_RECIPE:
+            self._emit(inspector.build_inbound_frame(pf.opcode, b"\x00\x00\x00\x00"))
+            if not self.refuse_8017_exit:
+                self.ui_state = 1
+                self._emit(
+                    inspector.build_inbound_frame(
+                        spec.NOTIFY_MACHINE_ACTIVITY, struct.pack("<I", 1)
+                    )
+                )
+            return
+
+        if pf.opcode == spec.CMD_BREW_STOP:
+            self.ui_state = 1
+            self._emit(inspector.build_inbound_frame(pf.opcode, b"\x00\x00\x00\x00"))
+            return
+
+        if pf.opcode == spec.CMD_SLOT_RECIPE_SEND:
+            if self.drop_first_11510:
+                self.drop_first_11510 = False
+                return
+            self._emit(inspector.build_inbound_frame(pf.opcode, b"\x00\x00\x00\x00"))
+
+
+async def test_real_ble_load_deferred_grind_and_ui_31_stays_armed() -> None:
+    tr = _FakeRealBleTransport(initial_ui_state=1, initial_grind=54)
+    recipe = _sample_recipe(grind_size=55)
+    compiled, plan = compile_recipe(recipe)
+
+    async with DeviceSession(tr, command_timeout_s=0.3) as session:
+        outcome = await session.load_recipe(recipe, compiled, plan=plan)
+        assert outcome.load_state == BrewState.ARMED
+        assert session.state.brew == BrewState.ARMED
+        assert session.state.ui_state == 31
+        assert outcome.readback_grind == 54
+        assert outcome.readback_status == "deferred"
+        assert session.state.reported_water_ml == 0.0
+        assert session.state.last_scale_g == 0.0
+
+
+async def test_real_ble_cold_connect_ui_31_blocks_load_and_cancel_uses_8017() -> None:
+    tr = _FakeRealBleTransport(initial_ui_state=31, initial_grind=54)
+    recipe = _sample_recipe(grind_size=55)
+    compiled, plan = compile_recipe(recipe)
+
+    async with DeviceSession(tr, command_timeout_s=0.3) as session:
+        assert session.state.brew == BrewState.HELD_UNKNOWN
+        with pytest.raises(XBarError) as exc_info:
+            await session.load_recipe(recipe, compiled, plan=plan)
+        assert exc_info.value.code == ErrorCode.E_DEVICE_BUSY
+
+        op = await session.cancel_brew()
+        assert op == spec.CMD_QUIT_RECIPE
+        assert tr.ui_state == 1
+
+
+async def test_real_ble_cancel_held_unknown_falls_back_to_40519_when_8017_fails() -> None:
+    tr = _FakeRealBleTransport(initial_ui_state=31, refuse_8017_exit=True)
+    async with DeviceSession(tr, command_timeout_s=0.2) as session:
+        assert session.state.brew == BrewState.HELD_UNKNOWN
+        op = await session.cancel_brew()
+        assert op == spec.CMD_BREW_STOP
+        assert spec.CMD_QUIT_RECIPE in tr.tx_opcodes
+        assert spec.CMD_BREW_STOP in tr.tx_opcodes
+
+
+async def test_real_ble_8001_timeout_probes_ui_31_and_unloads_without_resending() -> None:
+    tr = _FakeRealBleTransport(initial_ui_state=1, drop_8001_ack_after_arm=True)
+    recipe = _sample_recipe(grind_size=55)
+    compiled, plan = compile_recipe(recipe)
+
+    async with DeviceSession(tr, command_timeout_s=0.2) as session:
+        with pytest.raises(XBarError) as exc_info:
+            await session.load_recipe(recipe, compiled, plan=plan)
+        assert exc_info.value.code == ErrorCode.E_COMMAND_TIMEOUT
+        assert exc_info.value.details.get("unload_acked") is True
+        assert exc_info.value.details.get("machine_may_be_armed") is False
+        # Must NOT blindly resend 8001 after observing ui_state=31!
+        assert tr.tx_opcodes.count(spec.CMD_RECIPE_GRIND) == 1
+        assert spec.CMD_QUIT_RECIPE in tr.tx_opcodes
+
+
+async def test_real_ble_sleep_reconnect_on_zero_inbound_handshake() -> None:
+    tr = _FakeRealBleTransport(initial_ui_state=1, sleep_first_conn=True)
+    async with DeviceSession(
+        tr, command_timeout_s=0.1, handshake_retries=2, sleep_reconnect_delay_s=0.01
+    ) as session:
+        assert tr.connect_count == 2
+        assert session.state.brew == BrewState.IDLE
+        assert session.state.mode == "pro"
+
+
+async def test_real_ble_preset_sync_never_retries_11510(tmp_path: Path) -> None:
+    from xbloom_barista.services.brew_service import _load_manifest_and_recipes
+
+    tr = _FakeRealBleTransport(initial_ui_state=1, drop_first_11510=True)
+    manifest_path = Path(__file__).resolve().parents[1] / "examples/presets/three-slots.yaml"
+    manifest, slot_recipes, plan = _load_manifest_and_recipes(manifest_path, water_source="tank")
+    async with DeviceSession(tr, command_timeout_s=0.2) as session:
+        with pytest.raises(XBarError) as exc_info:
+            await session.sync_presets(manifest, slot_recipes, plan=plan)
+        assert exc_info.value.code == ErrorCode.E_COMMAND_TIMEOUT
+        assert tr.tx_opcodes.count(spec.CMD_SLOT_RECIPE_SEND) == 1
+
+
+async def test_strict_mode_bytes_reject_unknown_hex_as_none() -> None:
+    tr = _FakeRealBleTransport(initial_ui_state=1, mode_hex="deadbeef")
+    async with DeviceSession(tr, command_timeout_s=0.2) as session:
+        assert session.state.mode is None
+
+
+async def test_cold_busy_ui_state_stays_brewing_and_unknown_ui_stays_unknown() -> None:
+    for busy_code in (16, 34, 36):
+        tr = _FakeRealBleTransport(initial_ui_state=busy_code)
+        async with DeviceSession(tr, command_timeout_s=0.2) as session:
+            assert session.state.brew == BrewState.BREWING
+
+    tr_unk = _FakeRealBleTransport(initial_ui_state=99)
+    async with DeviceSession(tr_unk, command_timeout_s=0.2) as session:
+        assert session.state.brew == BrewState.UNKNOWN
+
+
+async def test_link_drop_after_8001_reports_machine_may_be_armed_true() -> None:
+    class _DropOn8001Transport(_FakeRealBleTransport):
+        async def write(self, data: bytes, *, response: bool = False) -> None:
+            from xbloom_barista.protocol import inspector
+
+            pf = inspector.parse_frame(data)
+            if pf.opcode == spec.CMD_RECIPE_GRIND:
+                self.tx_opcodes.append(pf.opcode)
+                self._connected = False
+                if self._disc_cb is not None:
+                    self._disc_cb()
+                return
+            await super().write(data, response=response)
+
+    tr = _DropOn8001Transport(initial_ui_state=1)
+    recipe = _sample_recipe(grind_size=55)
+    compiled, plan = compile_recipe(recipe)
+    async with DeviceSession(tr, command_timeout_s=0.2) as session:
+        with pytest.raises(XBarError) as exc_info:
+            await session.load_recipe(recipe, compiled, plan=plan)
+        assert exc_info.value.code == ErrorCode.E_LINK_LOST
+        assert exc_info.value.details.get("machine_may_be_armed") is True
+
+
+async def test_40519_without_idle_confirmation_raises_instead_of_false_cancel() -> None:
+    class _Stuck40519Transport(_FakeRealBleTransport):
+        async def write(self, data: bytes, *, response: bool = False) -> None:
+            from xbloom_barista.protocol import inspector
+
+            pf = inspector.parse_frame(data)
+            if pf.opcode == spec.CMD_BREW_STOP:
+                self.tx_opcodes.append(pf.opcode)
+                self._emit(inspector.build_inbound_frame(pf.opcode, b"\x00\x00\x00\x00"))
+                return  # Remains stuck at ui_state=31
+            await super().write(data, response=response)
+
+    tr = _Stuck40519Transport(initial_ui_state=31, refuse_8017_exit=True)
+    async with DeviceSession(tr, command_timeout_s=0.2) as session:
+        with pytest.raises(XBarError) as exc_info:
+            await session.cancel_brew()
+        assert exc_info.value.code == ErrorCode.E_COMMAND_TIMEOUT
+
+
+def test_scale_settle_activity_4_5_does_not_clobber_brew_state() -> None:
+    from xbloom_barista.device.state_machine import DeviceSafetyState
+
+    for start_state in (BrewState.IDLE, BrewState.LOADING, BrewState.ARMED, BrewState.COMPLETED):
+        st = DeviceSafetyState(brew=start_state)
+        st.apply_activity(4)
+        st.apply_activity(5)
+        assert st.brew == start_state

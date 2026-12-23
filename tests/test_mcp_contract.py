@@ -30,20 +30,29 @@ def _extract_tool_json(result: object) -> dict:
     raise AssertionError(f"Unexpected MCP tool result shape: {type(result)!r}")
 
 
-async def test_mcp_never_registers_brew_start_and_handles_tools_cleanly(
+async def test_mcp_safety_boundary_opt_in_brew_start_and_tools_cleanly(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("XBAR_HOME", str(tmp_path / "mcp_home"))
+    home_dir = tmp_path / "mcp_home"
+    monkeypatch.setenv("XBAR_HOME", str(home_dir))
     monkeypatch.setenv("XB_TRANSPORT", "sim")
 
     server = build_mcp_server()
     tools = await server.list_tools()
     tool_names = {tool.name for tool in tools}
 
-    # Safety boundary: never expose start or raw BLE write
-    assert "brew_start" not in tool_names
+    # Safety boundary: never expose raw BLE write; expose high-cohesion v2 tools
     assert "raw_ble_write" not in tool_names
-    assert {"doctor", "brew_load", "kb_show", "bean_add", "kb_list_recipes"} <= tool_names
+    assert {
+        "doctor",
+        "brew_load",
+        "brew_start",
+        "brew_result",
+        "brew_stop",
+        "kb_show",
+        "bean_add",
+        "kb_list_recipes",
+    } <= tool_names
 
     # 1. kb_show resolves YAML recipe id cleanly
     shown = _extract_tool_json(
@@ -52,12 +61,13 @@ async def test_mcp_never_registers_brew_start_and_handles_tools_cleanly(
     assert shown["ok"] is True
     assert shown["yaml_id"] == "recipe-1-17-five-pour-balanced"
 
-    # 2. Missing KB entry returns structured JSON error instead of crashing
+    # 2. Missing KB entry returns unified structured JSON error (both error & errors[])
     missing = _extract_tool_json(
         await server.call_tool("kb_show", {"entry_id": "non-existent-entry-xyz"})
     )
     assert missing["ok"] is False
     assert missing["error"]["code"] == "E_NOT_FOUND"
+    assert missing["errors"][0]["code"] == "E_NOT_FOUND"
 
     # 3. bean_add persists a coffee bean
     bean_res = _extract_tool_json(
@@ -71,7 +81,7 @@ async def test_mcp_never_registers_brew_start_and_handles_tools_cleanly(
     assert bean_res["ok"] is True
     assert bean_res["bean"]["name"] == "MCP Ethiopia"
 
-    # 4. brew_load on simulator is arm-only and returns transport/simulated
+    # 4. brew_load on simulator is strictly arm-only and returns transport/simulated
     sample_yaml = (REPO_ROOT / "examples/recipes/ethiopia-washed-v1.yaml").read_text(
         encoding="utf-8"
     )
@@ -83,3 +93,39 @@ async def test_mcp_never_registers_brew_start_and_handles_tools_cleanly(
     assert load_res["simulated"] is True
     assert load_res["data"]["state"] == "ARMED"
     assert load_res["data"]["start_command_sent"] is False
+
+    # 5. brew_start MUST fail with E_SAFETY_POLICY when allow_remote_start is false (default)
+    denied = _extract_tool_json(
+        await server.call_tool("brew_start", {"recipe_yaml": sample_yaml, "transport": "sim"})
+    )
+    assert denied["ok"] is False
+    assert denied["error"]["code"] == "E_SAFETY_POLICY"
+
+    # 6. With opt-in allow_remote_start = true, brew_start + brew_result + brew_stop work end-to-end
+    home_dir.mkdir(parents=True, exist_ok=True)
+    (home_dir / "config.toml").write_text("allow_remote_start = true\n", encoding="utf-8")
+
+    started = _extract_tool_json(
+        await server.call_tool(
+            "brew_start",
+            {
+                "recipe_yaml": sample_yaml,
+                "bean_yaml": "name: 翡翠庄园绿标钻石山\norigin: 巴拿马\nprocess: 水洗\n",
+                "card_copy": "预计入口是清亮的柑橘和红茶香，放温后枫糖甜更明显。",
+                "transport": "sim",
+            },
+        )
+    )
+    assert started["ok"] is True
+    assert started["simulated"] is True
+    assert started["data"]["start_command_sent"] is True
+    brew_id = started["data"]["brew_id"]
+
+    res = _extract_tool_json(await server.call_tool("brew_result", {"brew_id": brew_id}))
+    assert res["ok"] is True
+    assert res["data"]["card_generated"] is True
+    assert Path(res["data"]["card_svg_path"]).is_file()
+
+    stopped = _extract_tool_json(await server.call_tool("brew_stop", {"transport": "sim"}))
+    assert stopped["ok"] is True
+    assert stopped["data"]["cancelled"] is True

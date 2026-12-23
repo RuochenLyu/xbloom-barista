@@ -1,6 +1,7 @@
 schema_version: 1
 id: recipe-1-17-double-bloom-single-main
 name: 1:17 双闷蒸大水柱三段式
+method_name: 双闷蒸三段式
 device: xbloom-studio
 dripper: omni
 dose_g: 15
@@ -55,6 +56,7 @@ notes: 适合新鲜出烘（3–10 天）排气旺盛的浅烘豆，以及想测
 i18n:
   en:
     name: 1:17 Double Bloom · Single Main Pour
+    method_name: Double-Bloom 3-Pour
     target_profile: High extraction yield, dense sweetness, and silky texture from a continuous thermal column
     rationale: Two 50 mL bloom pulses degas and saturate a finer 48 grind evenly before a single 155 mL main pour (wire-chunked 127+28 mL) holds steady slurry heat.
     notes: Ideal for fresh light roasts (3–10 days off roast) with heavy CO2.

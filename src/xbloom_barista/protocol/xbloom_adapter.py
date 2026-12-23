@@ -128,6 +128,17 @@ def build_cancel_brew_frame() -> bytes:
     return _xb_ble._build_frame(spec.CMD_BREW_STOP)
 
 
+def build_execute_frame() -> bytes:
+    """Build CMD_EXECUTE (8002, 12B) — ONLY valid for explicit opt-in ``brew_start``."""
+    frame = _xb_ble._build_frame(spec.CMD_EXECUTE)
+    inspector.assert_safe_frames(
+        [frame],
+        allowed_opcodes=spec.ALLOWED_START_OPCODES,
+        operation="brew_start",
+    )
+    return frame
+
+
 def create_notification_assembler() -> _xb_ble.NotificationAssembler:
     return _xb_ble.NotificationAssembler()
 

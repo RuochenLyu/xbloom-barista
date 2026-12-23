@@ -1,6 +1,7 @@
 schema_version: 1
 id: recipe-1-15-five-pour-equal-pulse
 name: 1:15 等量五段式 · 饱满均质甜感版
+method_name: 等量五段式
 device: xbloom-studio
 dripper: omni
 dose_g: 15
@@ -72,6 +73,7 @@ notes: 适合中浅至中烘拉美豆、拼配豆，或希望杯感更饱满浓�
 i18n:
   en:
     name: 1:15 Equal 5-Pour · Rich Uniform Sweetness
+    method_name: Equal 5-Pour
     target_profile: Richer body, uniform caramel sweetness, and effortless repeatability at 1:15
     rationale: Five equal 45 mL pulses (225 mL total) with coarser 64 grind and 120 RPM keep slurry height consistent while boosting beverage strength over 1:17.
     notes: Ideal for medium-light to medium Latin American coffees, blends, or richer everyday cups.

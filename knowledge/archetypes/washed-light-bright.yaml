@@ -1,6 +1,7 @@
 schema_version: 1
 id: archetype-washed-light-bright
 name: 水洗浅烘 · 明亮花果型
+method_name: 四段阶梯降温
 device: xbloom-studio
 dripper: omni
 dose_g: 15
@@ -61,6 +62,7 @@ notes: 适用于浅烘水洗埃塞俄比亚、肯尼亚、巴拿马瑰夏或高�
 i18n:
   en:
     name: Washed Light · Bright Floral & Clarity
+    method_name: 4-Pour Temp Taper
     target_profile: Clean florals, bright citrus/stone-fruit acidity, crisp tea-like finish
     rationale: High thermal energy up front for dense light washed beans, 100 RPM for clarity, gentle descending temperature tail to prevent astringency.
     notes: Default starter for light-roast washed Ethiopia, Kenya, Panama Geisha, or high-altitude Colombia.

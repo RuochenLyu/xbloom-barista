@@ -1,0 +1,62 @@
+schema_version: 1
+id: recipe-disuanco-2022-light-bypass-17g
+name: 浅烘轻旁路（需手动加水）· Disuanco 思路
+method_name: 浅烘轻旁路（手兑）
+device: xbloom-studio
+dripper: omni
+dose_g: 17
+ratio: 12.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 50
+  rpm: 100
+pours:
+  - label: bloom
+    volume_ml: 50
+    temperature: 88
+    flow_ml_s: 3.0
+    pattern: spiral
+    pause_s: 30
+    agitate_before: false
+    agitate_after: false
+  - label: sweet-concentrate-1
+    volume_ml: 77
+    temperature: 88
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: sweet-concentrate-2
+    volume_ml: 77
+    temperature: 88
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - disuanco
+  - manual-bypass
+  - bypass
+  - concentrate
+  - 1-12
+  - light
+  - omni
+  - hot
+provenance:
+  source: curated
+  author: xbloom-barista (inspired by Jhon Christopher Disuanco, 2022 WBrC finalist)
+  method: manual-light-bypass
+  verified_on_hardware: false
+  target_profile: 低温截断尾段涩感，出杯后手动兑入 41 mL 热水拉回清澈甘甜的茶感浅烘
+  rationale: 先以 88°C、17 g / 204 mL（1:12）萃取干净浓郁的前中段精华，冲毕后手动补约 41 mL 热水（总液比约 1:14.4），避免最后几十毫升热水洗出苦涩杂味。
+notes: xBloom Studio 适配思路（非原版还原，需冲完后手动往杯中加约 41 mL 热水）：当前蓝牙协议禁用自动 bypass_ml，故须手动兑水；灵感来自 2022 WBrC 第 7 名（非冠军）浅烘旁路思路。
+i18n:
+  en:
+    name: Light Roast Manual Bypass (Add Water) · Disuanco-Inspired
+    method_name: Light Manual Bypass
+    target_profile: Clean, sweet concentrated brew diluted manually with ~41 mL hot water for crisp clarity
+    rationale: Extracts 17 g with 204 mL at 88°C (1:12) to avoid tail astringency, then manually adds ~41 mL hot water post-brew (~1:14.4 effective ratio) to open up aromatics.
+    notes: xBloom Studio adaptation (requires adding ~41 mL hot water manually after brewing because automatic bypass_ml is disabled in firmware validation); inspired by the 2022 WBrC 7th-place light-bypass concept.

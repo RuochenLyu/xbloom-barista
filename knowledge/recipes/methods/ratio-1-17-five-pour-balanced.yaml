@@ -1,6 +1,7 @@
 schema_version: 1
 id: recipe-1-17-five-pour-balanced
 name: 1:17 经典五段式 · 高香均衡标准版
+method_name: "1:17 经典五段"
 device: xbloom-studio
 dripper: omni
 dose_g: 15
@@ -71,6 +72,7 @@ notes: 适合作为大多数水洗/蜜处理/浅中烘日晒豆的 1:17 五段�
 i18n:
   en:
     name: 1:17 Classic 5-Pour · Balanced Aromatic Baseline
+    method_name: "1:17 Classic 5-Pour"
     target_profile: Open aromatics, layered sweet-acid clarity, and a crisp, clean finish at 1:17
     rationale: 15 g / 255 mL across 5 structured pours (55 + 4x50 mL) with a gentle 93→90°C taper delivers high extraction clarity while preventing astringency.
     notes: Versatile 1:17 5-pour daily baseline for light to medium-light washed, honey, and clean natural coffees.

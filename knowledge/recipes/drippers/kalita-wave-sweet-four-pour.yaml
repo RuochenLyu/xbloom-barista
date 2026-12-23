@@ -1,6 +1,7 @@
 schema_version: 1
 id: recipe-kalita-wave-sweet-four-pour
 name: Kalita 蛋糕滤杯 · 柔和圆润甜感四段式
+method_name: 蛋糕滤杯四段
 device: xbloom-studio
 dripper: other
 dose_g: 15
@@ -63,6 +64,7 @@ notes: 适用于搭配通用底座（dripper=other）的 Kalita Wave 155/185 或
 i18n:
   en:
     name: Kalita Wave Flat-Bottom · Velvety Sweet 4-Pour
+    method_name: Kalita 4-Pour
     target_profile: Even, velvety sweetness and rounded balance characteristic of flat-bottom wave brewers
     rationale: Steady 3.0 mL/s circular pours at 57 grind and 80 RPM prevent flat-bottom clogging while maximizing extraction uniformity.
     notes: Designed for Kalita Wave 155/185 or Origami with wave paper on the universal dock (dripper=other).

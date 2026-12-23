@@ -321,12 +321,21 @@ def assert_safe_frames(
                 f"Frame #{idx} ({parsed.opcode_name}) has invalid CRC16.",
                 exit_code=ExitCode.INTERNAL_ERROR,
             )
-        if parsed.opcode in spec.FORBIDDEN_START_OPCODES:
+        if parsed.opcode in spec.PERMANENTLY_FORBIDDEN_OPCODES:
+            raise XBarError(
+                ErrorCode.E_SAFETY_FORBIDDEN_OPCODE,
+                f"Blocked permanently forbidden opcode {parsed.opcode} ({parsed.opcode_name}) in '{operation}' plan.",
+                exit_code=ExitCode.SAFETY_REJECTED,
+                hint="Standalone grinder/brewer start and resume opcodes are permanently disabled.",
+            )
+        if parsed.opcode in spec.FORBIDDEN_START_OPCODES and not (
+            operation == "brew_start" and parsed.opcode in allowed_opcodes
+        ):
             raise XBarError(
                 ErrorCode.E_SAFETY_FORBIDDEN_OPCODE,
                 f"Blocked forbidden start/execute/resume opcode {parsed.opcode} ({parsed.opcode_name}) in '{operation}' plan.",
                 exit_code=ExitCode.SAFETY_REJECTED,
-                hint="Load and preset plans are strictly arm-only and must never emit hot-water start commands.",
+                hint="Load and preset plans are strictly arm-only; use explicit opt-in `xbar brew start` to emit 8002.",
             )
         if parsed.opcode not in allowed_opcodes:
             raise XBarError(

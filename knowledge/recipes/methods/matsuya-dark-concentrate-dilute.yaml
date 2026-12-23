@@ -1,0 +1,79 @@
+schema_version: 1
+id: recipe-matsuya-dark-concentrate-dilute
+name: 松屋式深烘浓缩（需手动兑水）· 25g 粗研
+method_name: 松屋式浓缩（手兑）
+device: xbloom-studio
+dripper: other
+dose_g: 25
+ratio: 8.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 74
+  rpm: 60
+pours:
+  - label: long-bloom-1
+    volume_ml: 30
+    temperature: 82
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 59
+    agitate_before: false
+    agitate_after: false
+  - label: long-bloom-2
+    volume_ml: 20
+    temperature: 82
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 59
+    agitate_before: false
+    agitate_after: false
+  - label: core-extract-1
+    volume_ml: 50
+    temperature: 82
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 10
+    agitate_before: false
+    agitate_after: false
+  - label: core-extract-2
+    volume_ml: 50
+    temperature: 82
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 10
+    agitate_before: false
+    agitate_after: false
+  - label: core-extract-3
+    volume_ml: 50
+    temperature: 82
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - matsuya
+  - japanese-drip
+  - manual-bypass
+  - concentrate
+  - coarse
+  - dark
+  - medium-dark
+  - other
+  - hot
+provenance:
+  source: curated
+  author: xbloom-barista (inspired by Matsuya-shiki)
+  method: matsuya-concentrate-dilute
+  verified_on_hardware: false
+  target_profile: 极粗研磨与 82°C 低温提取出醇厚无杂苦的浓缩原液，冲完约 1:1 兑热水饮用
+  rationale: 借鉴日本名古屋松屋式（松屋式ドリップ）：25 g 极粗粉（74 格 / 60 RPM）经约 2 分钟长闷蒸后，全程中心慢注 200 mL（1:8）取前段精华，最后手动加约 150 mL 热水稀释。
+notes: xBloom Studio 适配思路（需冲完后手动加约 150 mL 热水，且需 02 号以上大滤杯）：原版使用金属框架加盖闷蒸 3–5 分钟，机器单段停顿上限 59 秒故拆为两段共约 2 分钟；不可直接当成品单饮。
+i18n:
+  en:
+    name: Matsuya-Style Dark Concentrate (Add Water) · 25g Coarse
+    method_name: Matsuya Concentrate
+    target_profile: Clean, roasty-sweet Japanese concentrate designed to be diluted ~1:1 with hot water
+    rationale: Adapts Nagoya's Matsuya-shiki technique — 25 g coarse grind (74 / 60 RPM), ~2-minute chained bloom, and gentle 82°C center pours to 200 mL (1:8), then manually topped with ~150 mL hot water.
+    notes: "xBloom Studio adaptation (requires a size 02+ dripper and manual addition of ~150 mL hot water post-brew): original uses a covered 3–5 min bloom; do not drink undiluted unless making a milk base."

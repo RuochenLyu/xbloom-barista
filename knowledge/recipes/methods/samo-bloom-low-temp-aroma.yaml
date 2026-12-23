@@ -1,6 +1,7 @@
 schema_version: 1
 id: recipe-samo-bloom-low-temp-aroma
 name: 低温闷蒸 Samo Bloom · 锁香四段式
+method_name: 低温闷蒸锁香四段
 device: xbloom-studio
 dripper: omni
 dose_g: 15
@@ -64,6 +65,7 @@ notes: 特别适合瑰夏、高香埃塞水洗、厌氧增味豆或香气极易�
 i18n:
   en:
     name: Samo Bloom (65°C Low-Temp Bloom) · Aroma Lock 4-Pour
+    method_name: Samo Bloom 4-Pour
     target_profile: Preserved volatile florals and aromatics with an ultra-clean, silky palate
     rationale: "Leverages xBloom Studio's instant variable-temperature heater: a 65°C 45 s bloom curbs volatile aroma evaporation before jumping to 92°C for main extraction."
     notes: Shines on aromatic Geisha, washed Ethiopian heirlooms, and delicate experimental lots.

@@ -1,6 +1,7 @@
 schema_version: 1
 id: archetype-xpod-balanced-15g
 name: 官方 xPod · 15g 均衡标准型
+method_name: xPod 四段均衡
 device: xbloom-studio
 dripper: xpod
 dose_g: 15
@@ -59,6 +60,7 @@ notes: 仅适用于 15 g 官方可降解 xPod 胶囊滤杯。
 i18n:
   en:
     name: Official xPod · 15g Balanced Baseline
+    method_name: xPod 4-Pour Balanced
     target_profile: Balanced sweetness and clean aroma with overflow-safe flow rates for xPod
     rationale: Fixed 15 g dose with steady 3.0 mL/s flow across 4 pours prevents high slurry buildup inside the compact xPod basket.
     notes: Specifically calibrated for official 15 g xBloom xPod capsules.

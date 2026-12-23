@@ -1,0 +1,74 @@
+schema_version: 1
+id: recipe-anaerobic-washed-clean-four-pour
+name: 轻发酵 / 厌氧水洗 · 控温清甜四段式
+method_name: 控温清甜四段
+device: xbloom-studio
+dripper: omni
+dose_g: 15
+ratio: 16.0
+bypass_ml: 0
+grinder:
+  enabled: true
+  size: 60
+  rpm: 80
+pours:
+  - label: bloom
+    volume_ml: 45
+    temperature: 90
+    flow_ml_s: 3.0
+    pattern: spiral
+    pause_s: 35
+    agitate_before: false
+    agitate_after: false
+  - label: aroma-open
+    volume_ml: 65
+    temperature: 89
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: fruit-sweet
+    volume_ml: 65
+    temperature: 88
+    flow_ml_s: 3.0
+    pattern: circular
+    pause_s: 15
+    agitate_before: false
+    agitate_after: false
+  - label: clean-finish
+    volume_ml: 65
+    temperature: 86
+    flow_ml_s: 3.0
+    pattern: center
+    pause_s: 0
+    agitate_before: false
+    agitate_after: false
+tags:
+  - anaerobic
+  - thermal-shock
+  - yeast-ferment
+  - washed
+  - four-pour
+  - 1-16
+  - light
+  - light-medium
+  - clean
+  - sweet
+  - omni
+  - hot
+provenance:
+  source: curated
+  author: xbloom-barista
+  method: 1-16-anaerobic-clean-four-pour
+  verified_on_hardware: false
+  target_profile: 干净明亮的热带果糖、白桃与花香，避开高温造成的酒感杂味与涩尾
+  rationale: 厌氧水洗、酵母发酵与热冲击豆细胞壁疏松、溶解速度极快；采用 60 格偏粗研磨、80 RPM 低搅动与 90→86°C 控温四段，放大果甜同时守住干净度。
+notes: 专治 15 g 日常厌氧水洗、热冲击或酵母发酵浅烘豆；如仍觉发酵感偏重可将研磨调粗至 62–64。
+i18n:
+  en:
+    name: Anaerobic Washed & Light Ferment · Controlled-Temp 4-Pour
+    method_name: Controlled-Temp 4-Pour
+    target_profile: Clean tropical candy fruit, white peach, and floral lift without boozy harshness
+    rationale: Anaerobic washed, yeast-fermented, and thermal-shock beans extract rapidly; grind 60 at 80 RPM with a 90→86°C four-pour taper locks in sweet aromatics while staying crisp.
+    notes: Everyday 15 g baseline for experimental washed or light-ferment lots; coarsen to 62–64 if ferment intensity dominates.

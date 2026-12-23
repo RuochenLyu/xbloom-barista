@@ -1,46 +1,45 @@
-# Hardware Setup & Staged Verification Guide (`H0–H6`)
+# First Connection & Hardware Checklist (`H0–H6`)
 
 [简体中文](../hardware-verification.md) | English
 
-Use this checklist when connecting `xbloom-barista` to a physical **xBloom Studio** over Bluetooth LE for the first time.
+## 1. First-Time Setup (3 Minutes)
 
-> **Safety First**: Always be physically present near the machine during BLE hardware verification (especially H3+). `xbar brew load` only arms the machine and never sends start/hot-water commands, but keep water tank, dripper, and cup ready anyway.
-
----
-
-## 1. Installation & Bluetooth Configuration
+> **Stay with the machine**: For your first live run, keep the water tank filled, a dripper and empty cup in place, and stay next to the machine.
 
 ```bash
 git clone https://github.com/RuochenLyu/xbloom-barista.git
 cd xbloom-barista
-uv venv --python 3.12 .venv
-source .venv/bin/activate
-uv pip install -e ".[ble,community,mcp,dev]"
-
-# Verify offline suite first
-pytest
+python3.12 -m venv .venv && source .venv/bin/activate
+pip install -e ".[ble,community,mcp]"
 ```
 
-Configure your local preferences outside the repo in `~/.xbloom-barista/config.toml`:
+Create `~/.xbloom-barista/config.toml` (the first line is required, otherwise the CLI talks to the simulator):
 
 ```toml
 default_transport = "ble"
-water_source = "tank"          # "tank" (500 mL hard cap) or "plumbed"
-default_dripper = "omni"
-preferred_ratio = 17.0         # Optional personal favorite ratio
-preferred_pours = 5            # Optional personal favorite pour count
-language = "zh"                # "zh" (default) or "en"
+language = "en"
+preferred_ratio = 17.0         # optional
+preferred_pours = 5            # optional
 ```
 
-### Bluetooth Notes
-- **Official App Exclusivity**: xBloom Studio BLE allows only **one** central connection at a time. Fully close/disconnect the `xBloom Coffee` mobile app before running BLE commands.
-- **macOS Bluetooth Permission (TCC)**: On first `xbar device scan --transport ble`, macOS will prompt for Bluetooth permission for your terminal app (check *System Settings → Privacy & Security → Bluetooth*).
+Quit the `xBloom Coffee` mobile app completely (the machine accepts only one Bluetooth connection at a time; macOS will prompt for Bluetooth permission on first scan), then test the link:
+
+```bash
+xbar device scan
+xbar device info
+```
+
+Once you see your machine info, you're ready to brew.
 
 ---
 
-## 2. Staged Hardware Verification Checklist (`H0–H6`)
+## 2. Maintainer & New-Firmware Checklist (`H0–H6`)
 
-Stop immediately if any stage fails and capture logs/traces before proceeding.
+> **Current verified status (xBloom Studio J15 `V12.0D.500`)**:
+> - Verified on hardware: pairing, Pro mode switch, recipe load, manual start, opt-in remote start (`allow_remote_start = true`), live brew tracking, and brew cards.
+> - Not yet verified on hardware: mid-brew `brew stop` (cut power in an emergency), 3-slot `preset sync`, `RT`/`BP` temps, and `>127 mL` single-pour chunking.
+
+If you are validating a new firmware build or preparing a sanitized trace PR, run `pip install -e ".[dev]" && pytest` first, then work through the stages below:
 
 ### H0 — Environment Pre-flight
 - [ ] `xbar doctor --json` reports Python 3.12+, `bleak: true`, and `XBAR_HOME` writable.

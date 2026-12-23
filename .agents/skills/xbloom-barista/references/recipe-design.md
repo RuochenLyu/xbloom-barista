@@ -21,6 +21,7 @@
 schema_version: 1
 id: ethiopia-washed-v1
 name: 埃塞水洗 · 明亮花香 v1
+method_name: 四段阶梯降温
 bean_id: bean_...
 device: xbloom-studio
 dripper: omni

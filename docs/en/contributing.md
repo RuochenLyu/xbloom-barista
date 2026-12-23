@@ -1,51 +1,31 @@
-# Contributing Guide (`CONTRIBUTING.md`)
+# Contributing
 
 [简体中文](../../CONTRIBUTING.md) | English
 
-Contributions of code, curated xBloom Studio brew recipes, hardware verification reports, and documentation improvements are warmly welcomed!
+Recipes you've brewed and enjoyed on an xBloom Studio are the best contribution you can make. Code fixes, firmware reports, and sanitized BLE traces are also very welcome.
 
-## 1. Non-Negotiable Core Invariants
+## Contributing a Brew Recipe
 
-1. **Safety boundary**: `load` and `preset sync` MUST NEVER emit start/resume/execute opcodes (`8002`, `4506`, `3500`, `4512`, `40524`). Every outbound frame passes through `protocol/inspector.py`.
-2. **Protocol isolation**: Only `src/xbloom_barista/protocol/xbloom_adapter.py` and `src/xbloom_barista/services/community_service.py` may import `xbloom`. `bleak` must stay lazily imported inside `src/xbloom_barista/transport/bleak_transport.py` (enforced by automated tests).
-3. **Independent verification**: Never blindly trust upstream encoders. Every compiled recipe is independently decoded by `protocol/inspector.py` and checked against the IEEE-754 `float32` grind-size commit gate.
-4. **Personal data separation**: Never commit personal logs, CoreBluetooth UUIDs, or unsanitized real device serial numbers.
-5. **Bilingual standard (Chinese default)**: New docs, knowledge guides, and curated recipes should provide Simplified Chinese default content along with English mirrors (`docs/en/`, `knowledge/en/`) or `i18n.en` blocks.
+1. Follow [knowledge/en/SCHEMA.md](../../knowledge/en/SCHEMA.md). Put general starter archetypes in `knowledge/archetypes/` and specific methods or origin recipes in `knowledge/recipes/`.
+2. Include `tags`, `method_name`, and `i18n.en` fields, and set `provenance.verified_on_hardware` honestly (`false` unless you actually brewed it on a machine).
+3. Validate before opening a PR:
+   ```bash
+   xbar recipe validate knowledge/recipes/<your-recipe>.yaml --lang en
+   pytest
+   ```
 
-## 2. Local Development & Code Quality Gates
+## Contributing Code
 
 ```bash
-python3.12 -m venv .venv
-source .venv/bin/activate
+python3.12 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 
 ruff format --check src tests
 ruff check src tests
-pytest -v
+pytest
 ```
 
-If you change `Recipe` fields in `src/xbloom_barista/domain/models.py`, regenerate the tracked JSON Schema:
-
-```bash
-xbar recipe schema > knowledge/schemas/recipe.schema.json
-```
-
-## 3. Contributing Curated Brew Recipes
-
-See [knowledge/en/SCHEMA.md](../../knowledge/en/SCHEMA.md):
-- Generic starter archetypes go in `knowledge/archetypes/` (`id: archetype-<slug>`).
-- Specific origin/varietal/method recipes go in `knowledge/recipes/` (`id: recipe-<slug>`).
-- Include Chinese default metadata, `tags`, `ice_g` for iced recipes, complete `i18n.en` translations, and truthful `provenance.verified_on_hardware`.
-- Validate before submitting:
-  ```bash
-  xbar recipe validate knowledge/recipes/<your-recipe>.yaml --lang en
-  pytest
-  ```
-
-## 4. Contributing Sanitized BLE Traces
-
-After completing `H1–H6` in [hardware-verification.md](hardware-verification.md), sanitize captured traces with valid CRC16 recomputation before opening a PR:
-
-```bash
-xbar trace sanitize local_traces/h3-load.jsonl -o tests/fixtures/traces/h3-load-sanitized.jsonl --json
-```
+Please keep these guardrails intact:
+- **Safety & protocol isolation**: Respect the opcode firewall and adapter isolation rules in [security.md](security.md) and [architecture.md](architecture.md) (enforced by tests).
+- **Privacy**: Never commit personal logs, local CoreBluetooth UUIDs, or unsanitized device serials. Run `xbar trace sanitize raw.jsonl -o clean.jsonl --json` before sharing traces.
+- **Bilingual & schema sync**: Mirror new docs in both Chinese and English; if you change `Recipe` fields, regenerate `xbar recipe schema > knowledge/schemas/recipe.schema.json`.

@@ -1,46 +1,44 @@
-# 硬件连接与分阶段真机验收手册 (`H0–H6`)
+# 首次连接与真机检查清单 (`H0–H6`)
 
 简体中文 | [English](en/hardware-verification.md)
 
-在首次通过 Bluetooth LE 连接真实 **xBloom Studio** 咖啡机时，建议严格按照本清单逐阶段验收。
+## 1. 普通用户首次连接（3 分钟上手）
 
-> **安全第一**：执行任何真机 BLE 验证阶段（尤其是 H3 及以后）时，**必须有人在机器旁现场值守**。虽然 `xbar brew load` 严格只上膛、绝不发送启动或热水指令，但仍请提前确认水箱水量、滤杯与接液杯已就位。
-
----
-
-## 1. 环境安装与蓝牙配置
+> **安全提醒**：首次连真机测试时，请人在机器旁，水箱加满水，放好滤杯和空杯子。
 
 ```bash
 git clone https://github.com/RuochenLyu/xbloom-barista.git
 cd xbloom-barista
-uv venv --python 3.12 .venv
-source .venv/bin/activate
-uv pip install -e ".[ble,community,mcp,dev]"
-
-# 先运行全量离线测试
-pytest
+python3.12 -m venv .venv && source .venv/bin/activate
+pip install -e ".[ble,community,mcp]"
 ```
 
-在仓库外配置本机默认偏好（`~/.xbloom-barista/config.toml`）：
+创建 `~/.xbloom-barista/config.toml`（第一行必须写，否则默认连模拟器）：
 
 ```toml
 default_transport = "ble"
-water_source = "tank"          # "tank"（水箱 500 mL 硬限）或 "plumbed"（直饮管路）
-default_dripper = "omni"
-preferred_ratio = 17.0         # 可选：个人偏爱粉水比
-preferred_pours = 5            # 可选：个人偏爱注水段数
-language = "zh"                # "zh"（默认）或 "en"
+preferred_ratio = 17.0         # 可选：常用粉水比
+preferred_pours = 5            # 可选：常用注水段数
 ```
 
-### 蓝牙连接注意事项
-- **官方 App 独占冲突**：xBloom Studio BLE 同时仅允许 **1 个** Central 连接。运行 `xbar` BLE 命令前，请彻底关闭/断开手机端 `xBloom Coffee` App。
-- **macOS 蓝牙权限（TCC）**：首次在终端执行 `xbar device scan --transport ble` 时，macOS 会弹出蓝牙授权提示，请在「系统设置 → 隐私与安全性 → 蓝牙」中允许当前终端应用访问蓝牙。
+彻底关闭手机端官方 `xBloom Coffee` App（机身同一时间仅接受 1 个蓝牙连接；macOS 首次扫描会弹出蓝牙权限请求），然后测试连接：
+
+```bash
+xbar device scan
+xbar device info
+```
+
+看到机器信息和 `mode: pro`（或使用 `--auto-switch-pro`）即可正常开始使用。
 
 ---
 
-## 2. 分阶段真机验收清单 (`H0–H6`)
+## 2. 维护者与新固件验收清单 (`H0–H6`)
 
-任一阶段失败请立即停止，保存日志与 `local_traces/*.jsonl` 轨迹排查后再继续。
+> **当前项目真机实测状态（xBloom Studio J15 `V12.0D.500`）**：
+> - 已实机跑通：连接握手、Pro 模式切换、推送方案、手动开始、可选一键开冲（`allow_remote_start = true`）、全程遥测与结果卡。
+> - 尚未实机验证：冲煮中途 `brew stop`（紧急情况请直接断电）、A/B/C 三槽预设写入、`RT`/`BP` 特殊水温与单段 `>127 mL` 分块注水。
+
+如果你正在测试新的固件版本或打算提交脱敏抓包，可按以下清单逐步验收（先跑 `pip install -e ".[dev]" && pytest`）：
 
 ### H0 — 环境预检
 - [ ] `xbar doctor --json` 显示 Python 3.12+、`bleak: true` 且 `XBAR_HOME` 可写。

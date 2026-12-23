@@ -52,4 +52,4 @@ jobs:
           cd /tmp
           /tmp/xbar-wheel-test/bin/xbar doctor --redact --json
           /tmp/xbar-wheel-test/bin/xbar kb show recipe-1-17-five-pour-balanced --json > /dev/null
-          /tmp/xbar-wheel-test/bin/python -c "import json, subprocess; d = json.loads(subprocess.check_output(['/tmp/xbar-wheel-test/bin/xbar', 'kb', 'recipes', '--json'])); assert d['ok'] and d['data']['count'] >= 31, d"
+          /tmp/xbar-wheel-test/bin/python -c "import json, subprocess; d = json.loads(subprocess.check_output(['/tmp/xbar-wheel-test/bin/xbar', 'kb', 'recipes', '--json'])); assert d['ok'] and d['data']['count'] >= 50, d"

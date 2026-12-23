@@ -4,18 +4,32 @@ build-backend = "hatchling.build"
 
 [project]
 name = "xbloom-barista"
-version = "0.2.0"
-description = "AI-assisted pour-over recipe designer, hardware validator, local BLE controller, curated coffee knowledge base, and Agent Skill for xBloom Studio."
+version = "0.3.0"
+description = "AI barista for xBloom Studio. Snap a coffee bag, get a recipe for your taste, and brew over Bluetooth."
 readme = "README.md"
 license = { text = "MIT" }
 authors = [{ name = "RuochenLyu" }]
 requires-python = ">=3.12"
-keywords = ["xbloom", "xbloom-studio", "coffee", "pour-over", "ble", "cli", "mcp", "agent-skill"]
+keywords = [
+    "xbloom",
+    "xbloom-studio",
+    "coffee",
+    "pour-over",
+    "ai-barista",
+    "coffee-recipes",
+    "bluetooth-le",
+    "ble",
+    "cli",
+    "mcp",
+    "agent-skill",
+]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
     "Intended Audience :: End Users/Desktop",
     "License :: OSI Approved :: MIT License",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Topic :: Home Automation",
@@ -59,6 +73,7 @@ Homepage = "https://github.com/RuochenLyu/xbloom-barista"
 Repository = "https://github.com/RuochenLyu/xbloom-barista"
 Issues = "https://github.com/RuochenLyu/xbloom-barista/issues"
 Documentation = "https://github.com/RuochenLyu/xbloom-barista#readme"
+Changelog = "https://github.com/RuochenLyu/xbloom-barista/blob/main/CHANGELOG.md"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/xbloom_barista"]

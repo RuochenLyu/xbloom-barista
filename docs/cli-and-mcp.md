@@ -14,7 +14,7 @@
 | 命令 | 说明 |
 |---|---|
 | `xbar doctor [--redact] [--json]` | 检查 Python、可写目录、可选扩展（`bleak`/`aiohttp`/`mcp`）与待真机验收项；`--redact` 脱敏本机路径方便分享排障 |
-| `xbar context [--bean <id>] [--iced] [--json]` | 一次性聚合豆子信息、动态养豆天数、历史记录、高分相似杯、两阶段推荐方案与硬件约束 |
+| `xbar context [--bean <id>] [--bean-file <file\|->] [--goal sweet\|bright\|body] [--dose N] [--iced] [--verbose] [--json]` | 一次性去重建档并聚合就绪态（`ready`）与直接可开冲的已校验方案（`plan`）；默认精简输出，加 `--verbose` 返回完整备选列表与硬件约束 |
 | `xbar refine <brew_id> [--json]` | 基于品鉴反馈运行确定性单变量微调引擎（含通道效应识别、高分锁定基准与免研磨温域保护） |
 
 ### 2. 知识库与 2,000+ 官方/社区配方
@@ -22,7 +22,7 @@
 |---|---|
 | `xbar kb list [--category ...]` | 列出双语知识库目录（`devices` / `drippers` / `extraction` / `archetypes` / `recipes`） |
 | `xbar kb archetypes` | 查看 10 套通用起点原型配方 |
-| `xbar kb recipes [--group] [--dripper] [--ratio] [--pours] [--tag]` | 按分组（`methods`/`origins`/`iced`/`drippers`）、滤杯、粉水比、段数或标签筛选 31 套精选方案 |
+| `xbar kb recipes [--group] [--dripper] [--ratio] [--pours] [--tag]` | 按分组（`methods`/`origins`/`iced`/`drippers`）、滤杯、粉水比、段数或标签筛选 50 套精选方案 |
 | `xbar kb search "<关键词>"` | 中英双语及中文连续词检索（如 `xbar kb search "埃塞水洗浅烘"`） |
 | `xbar kb show <id>` | 查阅完整知识文档或配方 YAML（支持相对路径 ID、文件名或 YAML `id`） |
 | `xbar kb export <id> [-o file.yaml]` | 导出任意内置原型或精选方案为本地 YAML 以便定制微调 |
@@ -47,10 +47,12 @@
 | `xbar device info / status [--transport sim\|ble]` | 执行 `8100` 握手并读取固件版本、模式（`pro`/`auto`）、水量、水源与当前研磨刻度 |
 | `xbar device watch --duration N [--record-trace file.jsonl]` | 只读监听实时电子秤/旋钮事件并可选录制 JSONL 轨迹 |
 | `xbar brew plan <file\|->` | 离线预演仅上膛指令计划（`[8100, 8102, 8104, 8001/8004]`） |
-| `xbar brew load <file\|-> [--transport sim\|ble] [--auto-switch-pro] [--watch N]` | **仅上膛加载配方**（永不发送启动指令），强制回读研磨度（异常自动发 `8017` 卸除），可选持续监听冲煮完成并记录日志 |
-| `xbar brew cancel [--transport sim\|ble]` | 已上膛时发 `8017` 卸除配方，冲煮中发 `40519` 停止 |
+| `xbar brew load <file\|-> [--transport sim\|ble] [--auto-switch-pro] [--watch N]` | **仅上膛加载配方**（永不发送启动指令），核对上膛状态，可选持续监听冲煮完成并记录日志 |
+| `xbar brew start <file\|-> [--auto-switch-pro] [--card-copy "..."] [--background/--foreground] [--again]` | **可选远程自动开冲（`8002`）**：需开启 `allow_remote_start = true`；真机 BLE 默认后台 worker 返回 `brew_id`，支持 15 分钟防重复与冲完自动出卡 |
+| `xbar brew result <brew_id> [--wait N] [--confirm-finished] [--card/--no-card]` | 查询精简冲煮进度或获取最终 `BrewSummary`、文字卡与 1080×1080 SVG/PNG 分享卡；`--confirm-finished` 用于在电脑重启中断后按用户目视确认结单 |
+| `xbar brew stop` / `xbar brew cancel` | 已上膛时卸除配方，冲煮中发送停止指令（**冲煮中途停止尚未实机验证**，紧急情况请直接断电） |
 | `xbar preset plan <slots.yaml>` | 校验 A/B/C 三槽清单并生成确认哈希 `plan_hash` |
-| `xbar preset sync <slots.yaml> --confirm <hash> [--transport sim\|ble]` | 全量同步 A/B/C 三槽预设（防止单槽写入卡 `RETRY`） |
+| `xbar preset sync <slots.yaml> --confirm <hash> [--transport sim\|ble]` | 依次写入 A/B/C 全部三槽预设并追踪部分失败（**尚未实机验证**） |
 | `xbar preset list` | 查看本地最近一次已确认的三槽同步快照 |
 
 ### 5. 豆子档案、冲煮日志与轨迹脱敏
@@ -58,6 +60,7 @@
 |---|---|
 | `xbar bean add <file\|->` / `list` / `show <id>` | 管理位于 `XBAR_HOME/beans/` 的咖啡豆档案 |
 | `xbar journal list [--bean <id>] [--include-simulated]` / `show <id>` | 查看冲煮记录（默认排除模拟记录） |
+| `xbar journal card <brew_id> [-o out.svg] [--png/--no-png] [--card-copy "..."]` | 为指定冲煮生成或重新渲染 1080×1080 极简手冲结果卡（SVG/PNG + 文字卡） |
 | `xbar journal feedback <brew_id> --notes "..." [--overall 1..5] [--defect ...]` | 录入结构化品鉴评价与原始自然语言反馈 |
 | `xbar trace sanitize <raw.jsonl> -o <clean.jsonl>` | 脱敏真实抓包中的序列号与固件标识，同时重算有效 CRC16 供 `replay` 离线回归 |
 | `xbar data init` / `xbar data reindex` | 初始化 `XBAR_HOME` 或从规范 YAML 原子重建相对路径 SQLite 索引 |
@@ -79,6 +82,9 @@ default_dripper = "omni"           # "omni" | "other" | "xpod"
 preferred_ratio = 17.0             # 个人偏爱粉水比（仅在豆性兼容候选内加权）
 preferred_pours = 5                # 个人偏爱注水段数
 
+# 远程自动开冲（开源默认 false；仅个人本机知情后按需开启）
+allow_remote_start = false         # 设为 true 后方可使用 `xbar brew start` / MCP `brew_start`
+
 # 语言
 language = "zh"                    # "zh"（默认）| "en"
 ```
@@ -92,10 +98,10 @@ language = "zh"                    # "zh"（默认）| "en"
 
 ## 三、可选 stdio MCP Server (`xbar-mcp`)
 
-`xbar-mcp` 同时兼容 **`mcp 2.x`（`MCPServer`）** 与 **`mcp 1.x`（`FastMCP`）**，所有工具统一返回结构化 JSON（失败时返回 `{"ok": false, "error": {"code": ..., "message": ..., "hint": ...}}`），并**刻意不注册** `brew_start` 或裸蓝牙写入工具。
+`xbar-mcp` 同时兼容 **`mcp 2.x`（`MCPServer`）** 与 **`mcp 1.x`（`FastMCP`）**，所有工具统一返回结构化 JSON（失败时同时返回 `error` 与 `errors[]`），**永不注册**裸蓝牙写入工具；`brew_load` 严格仅上膛，`brew_start` 受 `allow_remote_start = true` 门禁控制（默认拒绝）。
 
 ### 已注册工具列表
-- 环境与设备：`doctor`、`device_status`、`brew_load`（严格仅上膛）
+- 环境与设备：`doctor`、`device_status`、`brew_load`（严格仅上膛）、`brew_start`（需本机开启 `allow_remote_start`）、`brew_result`（查进度与结果卡）、`brew_stop`（穿透监听锁停止）
 - 配方校验：`recipe_validate`、`recipe_normalize`
 - 知识库与社区：`kb_search`、`kb_show`、`kb_list_recipes`、`community_search`、`community_get_recipe`
 - 豆子与品鉴闭环：`bean_add`、`get_brew_context`、`journal_feedback`、`suggest_refinement`

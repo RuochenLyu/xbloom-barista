@@ -1,81 +1,38 @@
-# xBloom Studio 双语咖啡知识库与精选冲煮方案 (`knowledge/`)
+# xBloom Studio 冲煮方案库 (`knowledge/`)
 
 简体中文 | [English](en/README.md)
 
-本目录是 `xbloom-barista` 的**核心共享咖啡资产**，随仓库持续沉淀与开源维护，涵盖 **xBloom Studio (J15)** 的硬件协议边界、萃取方法论、滤杯档案，以及 **41 套** 经过 CI 四层校验与固件 `float32` 研磨提交门验证的通用原型与精选冲煮方案。
+按手上的豆子和想喝的风格直接挑一套方案吧。本目录收录 **60 套**通过参数校验的 xBloom Studio 冲煮起点（10 套通用原型 + 50 套精选方案，完整对照表见 [CATALOG.md](CATALOG.md)），尚未逐套实机冲过，欢迎当作起点按口味微调。
 
-> **无需安装 Python 也能直接使用**：你可以直接在 GitHub 点开下方表格中的任意 YAML 配方或萃取指南，查看分段水量、水温、流速、注水方式、停顿秒数与萃取逻辑，直接用于调参或录入官方 App。
+## 按场景速查
 
----
-
-## 一、按你想冲的咖啡快速选型
-
-| 你手上的豆子 / 场景 | 推荐首选方案 | 备选方案 / 对应指南 |
+| 豆型 / 场景 | 推荐首选 | 备选方案 |
 |---|---|---|
-| **日常最稳的 1:17 五段式** | [1:17 经典五段式 · 高香均衡版](recipes/methods/ratio-1-17-five-pour-balanced.yaml) | [1:17 粗磨长闷蒸甜感版](recipes/methods/ratio-1-17-five-pour-sweet-coarse.yaml) · [1:17 120 RPM 花果版](recipes/methods/ratio-1-17-five-pour-clarity-120rpm.yaml) |
-| **浅烘水洗（耶加 / 肯尼亚 / 瑰夏）** | [埃塞耶加雪菲水洗 · 茉莉白桃](recipes/origins/ethiopia-yirgacheffe-floral.yaml) | [巴拿马水洗瑰夏 120 RPM](recipes/origins/panama-geisha-tea-clarity.yaml) · [肯尼亚 SL28](recipes/origins/kenya-sl28-juicy-berry.yaml) |
-| **日晒果香（古吉 / 花魁 / 日晒瑰夏）** | [埃塞古吉日晒 · 草莓蓝莓 1:17 五段](recipes/origins/ethiopia-guji-natural-berry.yaml) | [巴拿马日晒瑰夏 1:17 波浪五段](recipes/origins/panama-geisha-natural-1-17-wave.yaml) · [云南精品日晒](recipes/origins/yunnan-specialty-natural-sweet.yaml) |
-| **蜜处理 / 中浅烘平衡甜感** | [哥斯达黎加红/黑蜜 · 焦糖四段](recipes/origins/costa-rica-honey-caramel.yaml) | [4:6 改良甜感五段](recipes/methods/four-six-sweet-5pour.yaml) · [哥伦比亚粉红波旁](recipes/origins/colombia-pink-bourbon-juicy.yaml) |
-| **厌氧 / 碳酸浸渍 / 增味豆（防酒感过萃）** | [哥伦比亚厌氧 / CM · 18g 五段果糖](recipes/origins/colombia-anaerobic-coferment-18g.yaml) | [厌氧控萃原型](archetypes/anaerobic-controlled.yaml) |
-| **中深 / 深烘 / 曼特宁（零焦苦）** | [渗透流 Osmotic Flow · 深烘焦糖三段](recipes/methods/osmotic-flow-dark-sweet.yaml) | [印尼曼特宁湿刨三段](recipes/origins/indonesia-mandheling-wet-hulled.yaml) · [深烘低苦原型](archetypes/dark-low-bitterness.yaml) |
-| **冰手冲 / 冰美式 / 冰奶咖基底** | [Omni 1:12 冰咖啡五段式](recipes/iced/omni-iced-1-12-five-pour.yaml) | [Omni 1:10 花果急冷三段](recipes/iced/omni-iced-1-10-bright-three-pour.yaml) · [Omni 1:9 高浓奶咖基底](recipes/iced/omni-iced-1-9-intense-milk-ready.yaml) · [xPod 1:10 冰五段](recipes/iced/xpod-iced-1-10-five-pour.yaml) |
-| **极新鲜高排气浅烘（烘焙 0–5 天）** | [1:17 双闷蒸大水柱三段](recipes/methods/ratio-1-17-double-bloom-single-main.yaml) | [Samo Bloom 65°C 低温闷蒸](recipes/methods/samo-bloom-low-temp-aroma.yaml) |
-| **第三方滤杯（V60 / Kalita / 双人壶）** | [V60 1:17 五段通透式](recipes/drippers/v60-1-17-five-pour-clarity.yaml) | [Kalita 蛋糕滤杯四段](recipes/drippers/kalita-wave-sweet-four-pour.yaml) · [24g 双人分享壶](recipes/drippers/share-carafe-two-cups-24g.yaml) · [V60 日式冰手冲](recipes/iced/japanese-iced-v60-flash.yaml) |
-| **官方 xPod 胶囊 / 外置磨豆机 / 低因豆** | [xPod 1:14 快速二段](recipes/drippers/xpod-fast-two-pour-1-14.yaml) | [外置磨豆机免研磨 (`8004`)](archetypes/external-grinder-no-grind.yaml) · [低因豆柔和原型](archetypes/decaf-gentle-sweet.yaml) |
+| 日常经典（三段 / 五段） | [1:17 经典五段均衡](recipes/methods/ratio-1-17-five-pour-balanced.yaml) | [1:16 经典三段](recipes/methods/ratio-1-16-three-pour-classic.yaml) · [1:16 经典五段](recipes/methods/ratio-1-16-five-pour-balanced.yaml) · [1:15 醇甜三段](recipes/methods/ratio-1-15-three-pour-sweet.yaml) |
+| 浅烘水洗（耶加 / 肯尼亚 / 瑰夏） | [埃塞耶加雪菲水洗](recipes/origins/ethiopia-yirgacheffe-floral.yaml) | [巴拿马水洗瑰夏 120 RPM](recipes/origins/panama-geisha-tea-clarity.yaml) · [肯尼亚 SL28](recipes/origins/kenya-sl28-juicy-berry.yaml) · [中美洲水洗四段](recipes/origins/central-america-washed-balanced.yaml) |
+| 日晒果香（古吉 / 日晒瑰夏 / 云南） | [埃塞古吉日晒 1:17 五段](recipes/origins/ethiopia-guji-natural-berry.yaml) | [巴拿马日晒瑰夏波浪五段](recipes/origins/panama-geisha-natural-1-17-wave.yaml) · [云南精品日晒](recipes/origins/yunnan-specialty-natural-sweet.yaml) |
+| 蜜处理 / 甜感优先 | [哥斯达黎加红/黑蜜四段](recipes/origins/costa-rica-honey-caramel.yaml) | [1:17 粗研长闷甜感](recipes/methods/ratio-1-17-five-pour-sweet-coarse.yaml) · [4:6 改良甜感五段](recipes/methods/four-six-sweet-5pour.yaml) · [哥伦比亚粉红波旁](recipes/origins/colombia-pink-bourbon-juicy.yaml) |
+| 厌氧 / 热冲击 / 轻发酵 | [厌氧水洗控温四段](recipes/methods/anaerobic-washed-clean-four-pour.yaml) | [哥伦比亚厌氧 18g 五段](recipes/origins/colombia-anaerobic-coferment-18g.yaml) · [厌氧控萃原型](archetypes/anaerobic-controlled.yaml) |
+| 中深烘 / 深烘（低苦） | [巴西中深烘坚果可可三段](recipes/origins/brazil-medium-dark-nutty-chocolate.yaml) | [渗透流深烘三段](recipes/methods/osmotic-flow-dark-sweet.yaml) · [印尼曼特宁湿刨三段](recipes/origins/indonesia-mandheling-wet-hulled.yaml) |
+| 经典名派 & 冠军思路（适配） | [彭近洋 2025 高低温三段](recipes/methods/peng-2025-hot-to-cool.yaml) | [Wölfl 2024 后重四段](recipes/methods/wolfl-2024-back-loaded-17g.yaml) · [Hoffmann 五脉冲](recipes/methods/hoffmann-one-cup-five-pulse.yaml) · [Hedrick 1-2-1](recipes/methods/hedrick-1-2-1-long-bloom.yaml) · [杜嘉宁免闷蒸](recipes/methods/du-2019-no-bloom-fast.yaml) |
+| 小杯 / 大杯 / 手动兑水 | [April 12g 小杯](recipes/methods/april-two-stage-12g.yaml) | [Rao 22g 大杯](recipes/methods/rao-two-pour-22g.yaml) · [轻旁路手兑](recipes/methods/disuanco-2022-light-bypass-17g.yaml) · [松屋式浓缩手兑](recipes/methods/matsuya-dark-concentrate-dilute.yaml) |
+| 冰手冲 / 奶咖基底 | [Omni 1:12 冰咖啡五段](recipes/iced/omni-iced-1-12-five-pour.yaml) | [Omni 1:11 冰四段](recipes/iced/omni-iced-1-11-sweet-four-pour.yaml) · [深烘低苦冰三段](recipes/iced/dark-iced-low-bitter-18g.yaml) · [Hoffmann 20g 大杯冰](recipes/iced/hoffmann-iced-large-20g.yaml) |
+| 极新鲜高排气（0–5 天） | [1:17 双闷蒸三段](recipes/methods/ratio-1-17-double-bloom-single-main.yaml) | [Samo Bloom 65°C 低温闷蒸](recipes/methods/samo-bloom-low-temp-aroma.yaml) |
+| 第三方滤杯 / 分享壶 / xPod | [V60 1:17 五段通透](recipes/drippers/v60-1-17-five-pour-clarity.yaml) | [Kalita 四段](recipes/drippers/kalita-wave-sweet-four-pour.yaml) · [24g 分享壶](recipes/drippers/share-carafe-two-cups-24g.yaml) · [xPod 快速二段](recipes/drippers/xpod-fast-two-pour-1-14.yaml) |
+| 外置磨豆机 / 低因豆 | [外置磨豆机免研磨 (`8004`)](archetypes/external-grinder-no-grind.yaml) | [低因豆柔和原型](archetypes/decaf-gentle-sweet.yaml) |
 
-查看全部 **41 套**完整参数对照表：👉 **[`CATALOG.md`](CATALOG.md)**。
+## 参考文档
 
----
+- 萃取与调参：[CoT 萃取框架](extraction/cot-framework.md) · [研磨与转速指南](extraction/grind-and-rpm.md) · [感官微调矩阵](extraction/sensory-refinement.md)
+- 硬件与滤杯：[J15 已知避坑](devices/known-issues.md) · [滤杯档案](drippers/) · [方案 Schema 规范](SCHEMA.md)
 
-## 二、目录结构与品质保证
-
-```text
-knowledge/
-├── README.md              # 知识库总览与按场景速查（当前页）
-├── CATALOG.md             # 全量 41 套冲煮方案总览表
-├── SCHEMA.md              # 冲煮方案 YAML 数据规范与投稿标准
-├── schemas/
-│   └── recipe.schema.json # 由 Pydantic 模型自动导出的 JSON Schema（CI 防漂移校验）
-├── devices/               # J15 硬件参数边界与已知固件/协议避坑清单
-├── drippers/              # Omni Dripper 2、xPod 与第三方滤杯（V60/Origami/Kalita）档案
-├── extraction/            # CoT 6 维萃取框架、48mm 锥刀研磨/转速指南、感官微调矩阵
-├── archetypes/            # 10 套通用起点原型配方
-├── recipes/               # 31 套精选冲煮方案（methods / origins / iced / drippers）
-└── en/                    # 英文镜像文档（`--lang en` 自动切换）
-```
-
-### 每份入库方案的 4 项硬性门禁
-1. **L1–L4 四层硬件校验**：合法离散温域（`RT` / `40..95 °C` / `BP`，杜绝 `96`/`97`）、合法流速（`3.0..3.5 mL/s`）、水箱 500 mL 硬限、单段 `>127 mL` 自动分块检查。
-2. **固件 `float32` 研磨提交门验证**：严格满足 `trunc(f32(ratio_byte/10) * dose_g) == sum(pours)`，杜绝机器静默沿用上一杯研磨度。
-3. **双语与检索完整性**：包含结构化 `tags`、`provenance`（含诚实标注 `verified_on_hardware`）、冰手冲 `ice_g` 以及完整 `i18n.en` 英文对照。
-4. **独立打包随 Wheel 发布**：即使通过 `pip install` 脱离源码仓库安装，`xbar kb` 仍完整离线可用。
-
----
-
-## 三、CLI 检索、导出与社区扩展命令
+## 常用检索命令
 
 ```bash
-# 查看全部知识条目（默认中文，可加 --lang en）
-xbar kb list
-
-# 浏览通用原型与按条件筛选 31 套精选方案
-xbar kb archetypes
 xbar kb recipes --ratio 17 --pours 5
-xbar kb recipes --group iced
-xbar kb recipes --dripper other
-
-# 支持中文连续词与中英双语检索
 xbar kb search "埃塞水洗浅烘"
-xbar kb search "samo bloom"
-
-# 按条目路径或 YAML id 直接查阅完整内容，或导出为本地配方文件进行微调
-xbar kb show extraction/cot-framework
-xbar kb show recipe-1-17-five-pour-balanced
-xbar kb export recipe-1-17-five-pour-balanced -o my-1-17.yaml
-
-# 联网免登录检索并导入 2,000+ xBloom 官方/社区公开配方（需安装 [community]）
-xbar community search "1:17" --source official --json
-xbar community import 1065 -o hub-1065.yaml --json
+xbar kb export recipe-1-17-five-pour-balanced -o my-recipe.yaml
+xbar community search "1:17" --source official   # 需安装 [community]
 ```
 
-> **个人数据分离原则**：你个人的豆子档案、冲煮记录、遥测日志与品鉴反馈**绝不**存放在本目录，而是保存在仓库外的 `XBAR_HOME`（默认 `~/.xbloom-barista`）。欢迎参考 [SCHEMA.md](SCHEMA.md) 与 [CONTRIBUTING.md](../CONTRIBUTING.md) 向社区贡献你的精选方案！
+> 个人豆档与冲煮记录存放在仓外 `XBAR_HOME`（`~/.xbloom-barista`），不提交至本目录。投稿新方案请参考 [SCHEMA.md](SCHEMA.md) 与 [CONTRIBUTING.md](../CONTRIBUTING.md)。

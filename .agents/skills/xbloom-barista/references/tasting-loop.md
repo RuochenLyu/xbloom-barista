@@ -8,7 +8,10 @@
 
 ## 记录与单变量微调
 1. 将用户自然语言映射为结构化方向评分（`-2..+2`）与缺陷标签（`sour`、`under_extracted`、`bitter`、`astringent`、`hollow`、`muddy`、`watery`、`too_strong`、`channeling`），并在 `--notes` 中原样保留用户原话。
-2. 调用 `xbar journal feedback <brew_id> ... --json`。
+2. 调用 `xbar journal feedback <brew_id> ... --json`（数据严格保存在仓外 `XBAR_HOME`，绝不改动仓库内任何文件）。
 3. 调用 `xbar refine <brew_id> --json`（英文用户加 `--lang en`）。
-4. 基于建议创建子配方（`parent_id: <old_recipe_id>`），仅变更**一个核心变量**且严格控制在安全步长内（研磨 `±2–4` 格、水温 `±1–2 °C`、转速 `±10 RPM`、粉水比 `±1.0`），再执行 `xbar recipe validate`。
+4. **克制触发子配方写入**：
+   - 若用户只是**随口分享感受**（如「稍微有一点酸」「还不错」），记录反馈并用 1–2 句话给出 `xbar refine` 的下杯参考建议即可，**不要主动创建或保存新的子配方 YAML**。
+   - **仅当用户明确要求微调、保存新配方或按微调再冲一杯时**，才在仓外 `XBAR_HOME/recipes/` 创建子配方（`parent_id: <old_recipe_id>`），仅变更**一个核心变量**且严格控制在安全步长内（研磨 `±2–4` 格、水温 `±1–2 °C`、转速 `±10 RPM`、粉水比 `±1.0`），再执行 `xbar recipe validate`。
+   - **严禁根据个人单次品鉴反馈修改开源仓库 `knowledge/` 下的精选基准配方。**
 5. 若**酸与涩同时出现**，务必遵循 `caution` 提示：判断为通道效应/萃取不均，应略微调粗研磨或放缓尾段注水，**切勿盲目调细**。

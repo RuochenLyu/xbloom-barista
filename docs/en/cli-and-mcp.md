@@ -14,7 +14,7 @@ Every command supports `--json` (emitting a single `schema_version: "1.0"` JSON 
 | Command | Purpose |
 |---|---|
 | `xbar doctor [--redact] [--json]` | Check Python, writable `XBAR_HOME`, optional extras (`bleak`/`aiohttp`/`mcp`), and unverified hardware items; `--redact` masks local paths for safe sharing |
-| `xbar context [--bean <id>] [--iced] [--json]` | Assemble bean metadata, dynamic `days_off_roast`, brew history, similar high-rated cups, two-stage recommendations, and hardware constraints |
+| `xbar context [--bean <id>] [--bean-file <file\|->] [--goal sweet\|bright\|body] [--dose N] [--iced] [--verbose] [--json]` | Upsert bean (optional) and assemble device readiness (`ready`) plus a validated ready-to-brew `plan`; compact by default, add `--verbose` for full alternatives and hardware constraints |
 | `xbar refine <brew_id> [--json]` | Run deterministic single-variable refinement (detects channeling, locks 5/5 baselines, respects no-grind temp limits) |
 
 ### Knowledge Base & 2,000+ Public Hub Recipes
@@ -22,7 +22,7 @@ Every command supports `--json` (emitting a single `schema_version: "1.0"` JSON 
 |---|---|
 | `xbar kb list [--category ...]` | List bilingual KB entries (`devices` / `drippers` / `extraction` / `archetypes` / `recipes`) |
 | `xbar kb archetypes` | List all 10 starter archetypes |
-| `xbar kb recipes [--group] [--dripper] [--ratio] [--pours] [--tag]` | Filter all 31 curated recipes by group (`methods`/`origins`/`iced`/`drippers`), dripper, ratio, pour count, or tag |
+| `xbar kb recipes [--group] [--dripper] [--ratio] [--pours] [--tag]` | Filter all 50 curated recipes by group (`methods`/`origins`/`iced`/`drippers`), dripper, ratio, pour count, or tag |
 | `xbar kb search "<query>"` | Bilingual search with Chinese coffee-domain tokenization |
 | `xbar kb show <id>` | Display full Markdown guide or YAML recipe (accepts entry path, file stem, or YAML `id`) |
 | `xbar kb export <id> [-o file.yaml]` | Export any curated archetype or recipe to a local YAML file for customization |
@@ -47,10 +47,12 @@ Every command supports `--json` (emitting a single `schema_version: "1.0"` JSON 
 | `xbar device info / status [--transport sim\|ble]` | Handshake (`8100`) and read firmware version, mode (`pro`/`auto`), water status/source, and current grind |
 | `xbar device watch --duration N [--record-trace file.jsonl]` | Read-only live telemetry capture with optional JSONL trace recording |
 | `xbar brew plan <file\|->` | Dry-run the arm-only frame plan (`[8100, 8102, 8104, 8001/8004]`) |
-| `xbar brew load <file\|-> [--transport sim\|ble] [--auto-switch-pro] [--watch N]` | **Arm-only recipe load** (never emits start), verifies grind readback (auto-unloads via `8017` on mismatch), optionally watches live brew completion |
-| `xbar brew cancel [--transport sim\|ble]` | Sends `8017` when armed or `40519` during active brew |
+| `xbar brew load <file\|-> [--transport sim\|ble] [--auto-switch-pro] [--watch N]` | **Arm-only recipe load** (never emits start), verifies arm/grind status, optionally watches live brew completion |
+| `xbar brew start <file\|-> [--auto-switch-pro] [--card-copy "..."] [--background/--foreground] [--again]` | **Opt-in remote brew start (`8002`)**: requires `allow_remote_start = true`; defaults to detached background worker on BLE (returns `brew_id` immediately), with 15-min dedup and automatic card generation |
+| `xbar brew result <brew_id> [--wait N] [--confirm-finished] [--card/--no-card]` | Query concise live progress or retrieve final `BrewSummary`, text card, and 1080×1080 SVG/PNG card; `--confirm-finished` resolves an `unknown` record after user visual confirmation |
+| `xbar brew stop` / `xbar brew cancel` | Unloads an armed recipe or sends stop during an active brew (**mid-brew stop is not yet verified on real hardware**; cut power in an emergency) |
 | `xbar preset plan <slots.yaml>` | Validate all 3 slots (`A/B/C`) and compute confirmation `plan_hash` |
-| `xbar preset sync <slots.yaml> --confirm <hash> [--transport sim\|ble]` | Sync full 3-slot manifest atomically (prevents single-slot `RETRY` state) |
+| `xbar preset sync <slots.yaml> --confirm <hash> [--transport sim\|ble]` | Write all 3 slots sequentially with partial-failure reporting (**not yet verified on real hardware**) |
 | `xbar preset list` | Show last locally confirmed 3-slot sync snapshot |
 
 ### Personal Beans, Journal & Trace Sanitizer
@@ -58,6 +60,7 @@ Every command supports `--json` (emitting a single `schema_version: "1.0"` JSON 
 |---|---|
 | `xbar bean add <file\|->` / `list` / `show <id>` | Manage personal bean profiles in `XBAR_HOME/beans/` |
 | `xbar journal list [--bean <id>] [--include-simulated]` / `show <id>` | Browse brew history (excludes simulated runs by default) |
+| `xbar journal card <brew_id> [-o out.svg] [--png/--no-png] [--card-copy "..."]` | Generate or re-render a 1080×1080 minimal Brew Result Card (SVG/PNG + text card) |
 | `xbar journal feedback <brew_id> --notes "..." [--overall 1..5] [--defect ...]` | Record structured balance/defect scores and raw tasting notes |
 | `xbar trace sanitize <raw.jsonl> -o <clean.jsonl>` | Redact serial/firmware bytes while recomputing valid CRC16 for deterministic `replay` |
 | `xbar data init` / `xbar data reindex` | Initialize `XBAR_HOME` or atomically rebuild the portable relative-path SQLite index |
@@ -79,6 +82,9 @@ default_dripper = "omni"           # "omni" | "other" | "xpod"
 preferred_ratio = 17.0             # Boosted inside roast-compatible candidates
 preferred_pours = 5                # Boosted inside roast-compatible candidates
 
+# Opt-in remote brew start (default false; enable locally only when desired)
+allow_remote_start = false         # Required for `xbar brew start` / MCP `brew_start`
+
 # Localization
 language = "en"                    # "zh" (default) | "en"
 ```
@@ -92,10 +98,10 @@ Environment variables:
 
 ## 3. Optional stdio MCP Server (`xbar-mcp`)
 
-`xbar-mcp` supports both **`mcp 2.x` (`MCPServer`)** and **`mcp 1.x` (`FastMCP`)**. Every tool returns structured JSON (with `{"ok": false, "error": {"code", "message", "hint"}}` on errors) and intentionally **never** registers `brew_start` or raw BLE write tools.
+`xbar-mcp` supports both **`mcp 2.x` (`MCPServer`)** and **`mcp 1.x` (`FastMCP`)**. Every tool returns structured JSON (with both `error` and `errors[]` on failure) and **never** registers raw BLE write tools; `brew_load` stays strictly arm-only and `brew_start` is gated by `allow_remote_start = true` (rejected by default).
 
 ### Registered Tools
-- Environment & hardware: `doctor`, `device_status`, `brew_load` (strictly arm-only)
+- Environment & hardware: `doctor`, `device_status`, `brew_load` (strictly arm-only), `brew_start` (opt-in `allow_remote_start`), `brew_result` (progress & shareable card), `brew_stop` (active-watch stop signal / BLE cancel)
 - Offline validation: `recipe_validate`, `recipe_normalize`
 - Knowledge & community: `kb_search`, `kb_show`, `kb_list_recipes`, `community_search`, `community_get_recipe`
 - Beans & tasting loop: `bean_add`, `get_brew_context`, `journal_feedback`, `suggest_refinement`

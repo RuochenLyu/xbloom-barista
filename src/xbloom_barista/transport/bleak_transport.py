@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import sys
 from typing import Any, Literal
 
 from ..domain import spec
@@ -40,13 +41,38 @@ def _import_bleak() -> tuple[Any, Any, Any]:
     return BleakClient, BleakScanner, establish_connection
 
 
+def _map_ble_scan_error(exc: Exception, *, context: str = "BLE scan failed") -> XBarError:
+    msg = str(exc)
+    low = msg.lower()
+    if any(
+        tok in low
+        for tok in ("not authorized", "tcc", "bluetooth", "powered off", "turned off", "permission")
+    ):
+        return XBarError(
+            ErrorCode.E_BLE_PERMISSION,
+            f"Bluetooth scan failed: {msg}",
+            exit_code=ExitCode.DEVICE_UNAVAILABLE,
+            hint=(
+                "Ensure Bluetooth is turned on and check macOS System Settings > Privacy & Security > "
+                "Bluetooth for your terminal app (CoreBluetooth requires Bluetooth permission in an interactive terminal session)."
+            ),
+        )
+    return XBarError(
+        ErrorCode.E_DEVICE_NOT_FOUND,
+        f"{context}: {msg}",
+        exit_code=ExitCode.DEVICE_UNAVAILABLE,
+        hint="Ensure xBloom Studio is powered on, nearby, and disconnected from the mobile app.",
+        retryable=True,
+    )
+
+
 class BleakTransport:
     def __init__(
         self,
         *,
         device_name_prefix: str = spec.BLE_DEVICE_NAME_PREFIX,
         preferred_device_name: str | None = None,
-        post_subscribe_delay_s: float = 0.25,
+        post_subscribe_delay_s: float = 0.10,
     ) -> None:
         self._prefix = device_name_prefix
         self._preferred_name = preferred_device_name
@@ -78,26 +104,7 @@ class BleakTransport:
         try:
             devices = await BleakScanner.discover(timeout=timeout_s, return_adv=True)
         except Exception as exc:
-            msg = str(exc)
-            if (
-                "not authorized" in msg.lower()
-                or "tcc" in msg.lower()
-                or "bluetooth" in msg.lower()
-            ):
-                raise XBarError(
-                    ErrorCode.E_BLE_PERMISSION,
-                    f"Bluetooth scan failed: {msg}",
-                    exit_code=ExitCode.DEVICE_UNAVAILABLE,
-                    hint=(
-                        "Check macOS System Settings > Privacy & Security > Bluetooth for your terminal app "
-                        "(CoreBluetooth requires Bluetooth permission in an interactive terminal session)."
-                    ),
-                ) from exc
-            raise XBarError(
-                ErrorCode.E_DEVICE_NOT_FOUND,
-                f"BLE scan failed: {msg}",
-                exit_code=ExitCode.DEVICE_UNAVAILABLE,
-            ) from exc
+            raise _map_ble_scan_error(exc) from exc
 
         found: list[DiscoveredDevice] = []
         for _addr, (dev, adv) in devices.items():
@@ -165,23 +172,80 @@ class BleakTransport:
                 name=self._preferred_name or "XBLOOM", address=address, transport="ble"
             )
 
-        def _on_disconnected(_client: Any) -> None:
+        def _on_disconnected(disconnected_client: Any) -> None:
+            # Ignore stale disconnect callbacks from an older/replaced client
+            if self._client is not None and disconnected_client is not self._client:
+                return
             if self._disconnect_cb is not None:
                 self._disconnect_cb()
 
         try:
-            if establish_connection is not None and hasattr(BleakScanner, "find_device_by_address"):
-                with contextlib.suppress(Exception):
+            has_finder = hasattr(BleakScanner, "find_device_by_address")
+            last_scan_exc: Exception | None = None
+            if has_finder:
+                # Hardware-filtered service UUID scan cuts macOS discovery from ~1.5-4s to ~0.4s
+                try:
                     ble_device_obj = await BleakScanner.find_device_by_address(
-                        address, timeout=min(timeout_s, 4.0)
+                        address,
+                        timeout=min(timeout_s, 2.5),
+                        service_uuids=[spec.BLE_SERVICE_UUID],
                     )
-            if establish_connection is not None and ble_device_obj is not None:
-                client = await establish_connection(
-                    BleakClient,
-                    ble_device_obj,
-                    target.name,
-                    disconnected_callback=_on_disconnected,
-                    max_attempts=2,
+                except TypeError:
+                    ble_device_obj = None
+                except Exception as exc:
+                    last_scan_exc = exc
+                    ble_device_obj = None
+                if ble_device_obj is None:
+                    try:
+                        ble_device_obj = await BleakScanner.find_device_by_address(
+                            address, timeout=min(timeout_s, 4.0)
+                        )
+                    except Exception as exc:
+                        last_scan_exc = exc
+                        ble_device_obj = None
+            if ble_device_obj is not None:
+                if sys.platform == "darwin" or establish_connection is None:
+                    last_conn_exc: Exception | None = None
+                    client = None
+                    for attempt in range(2):
+                        candidate = BleakClient(
+                            ble_device_obj,
+                            timeout=timeout_s,
+                            disconnected_callback=_on_disconnected,
+                        )
+                        try:
+                            await candidate.connect()
+                            client = candidate
+                            break
+                        except Exception as exc:
+                            last_conn_exc = exc
+                            with contextlib.suppress(Exception):
+                                await candidate.disconnect()
+                            if attempt == 0:
+                                await asyncio.sleep(0.3)
+                    if client is None:
+                        assert last_conn_exc is not None
+                        raise last_conn_exc
+                else:
+                    client = await establish_connection(
+                        BleakClient,
+                        ble_device_obj,
+                        target.name,
+                        disconnected_callback=_on_disconnected,
+                        max_attempts=2,
+                    )
+            elif has_finder:
+                if last_scan_exc is not None:
+                    raise _map_ble_scan_error(
+                        last_scan_exc,
+                        context=f"Failed to scan for xBloom Studio ({address})",
+                    ) from last_scan_exc
+                raise XBarError(
+                    ErrorCode.E_DEVICE_NOT_FOUND,
+                    f"xBloom Studio ({address}) was not found during BLE scan.",
+                    exit_code=ExitCode.DEVICE_UNAVAILABLE,
+                    hint="Ensure xBloom Studio is powered on, nearby, and disconnected from the mobile app.",
+                    retryable=True,
                 )
             else:
                 client = BleakClient(

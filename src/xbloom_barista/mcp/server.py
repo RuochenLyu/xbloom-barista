@@ -99,6 +99,19 @@ def build_mcp_server() -> Any:
         return await _run_async(_impl)
 
     @mcp.tool()
+    async def device_set_mode(mode: str, transport: str | None = None) -> str:
+        """切换 xBloom Studio 模式（pro 或 auto 预制模式，等同机身中间旋钮按三下）/ Switch Pro/Auto mode via 11511."""
+
+        async def _impl() -> dict[str, Any]:
+            cfg = load_config()
+            kind, simulated, info = await brew_service.set_device_mode(
+                cfg, mode, cli_transport=transport
+            )
+            return {"ok": True, "transport": kind, "simulated": simulated, "data": info}
+
+        return await _run_async(_impl)
+
+    @mcp.tool()
     def recipe_validate(recipe_yaml: str) -> str:
         """执行 4 层离线硬件校验与 float32 研磨提交门验证 / Run 4-layer offline validation."""
 
@@ -137,7 +150,7 @@ def build_mcp_server() -> Any:
     async def brew_load(
         recipe_yaml: str,
         transport: str | None = None,
-        auto_switch_pro: bool = False,
+        auto_switch_pro: bool | None = None,
         lang: str | None = None,
     ) -> str:
         """向 xBloom Studio 推送仅上膛配方（永不自动启动热水，需机身物理确认）/ Arm-only recipe load."""
@@ -165,41 +178,125 @@ def build_mcp_server() -> Any:
 
     @mcp.tool()
     async def brew_start(
-        recipe_yaml: str,
+        recipe_yaml: str | None = None,
         bean_yaml: str | None = None,
+        goal: str | None = None,
+        dose_g: int | None = None,
+        iced: bool = False,
+        ice_ready: bool = False,
         card_copy: str | None = None,
         transport: str | None = None,
-        auto_switch_pro: bool = False,
+        auto_switch_pro: bool | None = None,
+        post_brew_mode: str | None = None,
         again: bool = False,
         background: bool | None = None,
         lang: str | None = None,
     ) -> str:
-        """可选远程自动开冲（需 XBAR_HOME/config.toml 开启 allow_remote_start=true 且用户当轮明确要求）/ Opt-in remote brew start (8002)."""
+        """可选远程自动开冲（需 XBAR_HOME/config.toml 开启 allow_remote_start=true 且用户当轮明确要求；支持只传 bean_yaml 一步匹配直冲）/ Opt-in remote brew start (8002)."""
 
         async def _impl() -> dict[str, Any]:
             cfg = load_config()
             eff_lang = resolve_lang(lang, cfg.language)
             eff_kind = resolve_transport_name(transport, cfg)
             eff_bg = (eff_kind == "ble") if background is None else background
-            raw_recipe = recipe_service.parse_recipe_text(recipe_yaml)
-            raw_bean = recipe_service.parse_recipe_text(bean_yaml) if bean_yaml else None
+            matched_bean: dict[str, Any] | None = None
+            matched_plan: dict[str, Any] | None = None
+            ctx_warnings: list[dict[str, Any]] = []
+            raw_bean: dict[str, Any] | None = None
+
+            if recipe_yaml is None:
+                if bean_yaml is None:
+                    raise XBarError(
+                        ErrorCode.E_SCHEMA,
+                        "Provide either recipe_yaml or bean_yaml.",
+                        exit_code=ExitCode.VALIDATION_ERROR,
+                    )
+                if ice_ready and not iced:
+                    raise XBarError(
+                        ErrorCode.E_SCHEMA,
+                        "ice_ready=true requires iced=true.",
+                        exit_code=ExitCode.VALIDATION_ERROR,
+                    )
+                brew_service._ensure_remote_start_allowed(cfg)
+                brew_service._resolve_post_brew_mode(post_brew_mode, cfg)
+                norm_goal = goal.strip().lower() if goal else None
+                if norm_goal is not None and norm_goal not in (
+                    "balanced",
+                    "sweet",
+                    "bright",
+                    "body",
+                ):
+                    raise XBarError(
+                        ErrorCode.E_SCHEMA,
+                        f"Invalid goal '{goal}'. Allowed: balanced | sweet | bright | body.",
+                        exit_code=ExitCode.VALIDATION_ERROR,
+                    )
+                ctx = journal_service.build_agent_context(
+                    cfg,
+                    raw_bean=recipe_service.parse_recipe_text(bean_yaml),
+                    goal=norm_goal,  # type: ignore[arg-type]
+                    dose_g=dose_g,
+                    iced=iced,
+                    verbose=False,
+                    lang=eff_lang,
+                )
+                ctx_warnings = list(ctx.get("input_warnings") or [])
+                matched_bean = ctx.get("bean")
+                matched_plan = ctx.get("plan")
+                if not matched_plan or not matched_plan.get("recipe_path"):
+                    raise XBarError(
+                        ErrorCode.E_NOT_FOUND,
+                        "Could not generate a validated brew plan for the supplied bean.",
+                        exit_code=ExitCode.VALIDATION_ERROR,
+                    )
+                if iced and not ice_ready:
+                    ice_g = matched_plan.get("ice_g") or 100
+                    raise XBarError(
+                        ErrorCode.E_SAFETY_POLICY,
+                        f"Flash-iced brew requires {ice_g}g ice in the server before starting.",
+                        exit_code=ExitCode.SAFETY_REJECTED,
+                        hint=f"Confirm {ice_g}g ice is placed in the cup/server, then re-run with ice_ready=true.",
+                        details={
+                            "requires_ice_confirmation": True,
+                            "ice_g": ice_g,
+                            "plan": matched_plan,
+                        },
+                    )
+                raw_recipe = recipe_service.read_recipe_raw(str(matched_plan["recipe_path"]))
+            else:
+                if goal is not None or dose_g is not None or iced or ice_ready:
+                    raise XBarError(
+                        ErrorCode.E_SCHEMA,
+                        "goal, dose_g, iced, and ice_ready only apply when recipe_yaml is omitted (single-shot bean_yaml mode).",
+                        exit_code=ExitCode.VALIDATION_ERROR,
+                    )
+                raw_recipe = recipe_service.parse_recipe_text(recipe_yaml)
+                raw_bean = recipe_service.parse_recipe_text(bean_yaml) if bean_yaml else None
+
             kind, simulated, result = await brew_service.start_brew_on_device(
                 cfg,
                 raw_recipe,
                 raw_bean=raw_bean,
                 cli_transport=eff_kind,
                 auto_switch_pro=auto_switch_pro,
+                post_brew_mode=post_brew_mode,
                 background=eff_bg,
                 force_again=again,
                 card_copy=card_copy,
                 lang=eff_lang,
             )
+            if matched_bean is not None:
+                result["bean"] = matched_bean
+            if matched_plan is not None:
+                result["plan"] = matched_plan
+                if result.get("deduplicated"):
+                    result["plan_executed"] = False
             return {
                 "ok": True,
                 "transport": kind,
                 "simulated": simulated,
                 "data": result,
-                "warnings": result.get("warnings") or [],
+                "warnings": [*ctx_warnings, *(result.get("warnings") or [])],
             }
 
         return await _run_async(_impl)

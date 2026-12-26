@@ -75,6 +75,14 @@ MESSAGES: dict[str, dict[Language, str]] = {
             "  Unverified hardware capabilities: {unverified_hardware_count}"
         ),
     },
+    "device.mode.switched": {
+        "zh": "已将 xBloom Studio 模式从 {previous_mode} 切换为 [green]{mode}[/green]（ui_state={ui_state}）。",
+        "en": "Switched xBloom Studio mode from {previous_mode} to [green]{mode}[/green] (ui_state={ui_state}).",
+    },
+    "device.mode.unchanged": {
+        "zh": "xBloom Studio 当前已处于 [cyan]{mode}[/cyan] 模式，无需切换（ui_state={ui_state}）。",
+        "en": "xBloom Studio is already in [cyan]{mode}[/cyan] mode (ui_state={ui_state}).",
+    },
     "brew.load.next_step": {
         "zh": "配方已上膛（未发送启动指令），请在 xBloom Studio 机身上物理确认开始冲煮。",
         "en": "Recipe armed (no start command sent). Confirm physically on xBloom Studio to start brewing.",

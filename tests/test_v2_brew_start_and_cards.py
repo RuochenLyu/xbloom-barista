@@ -19,7 +19,7 @@ import yaml
 from typer.testing import CliRunner
 
 from xbloom_barista.cli.main import app
-from xbloom_barista.config import AppConfig
+from xbloom_barista.config import AppConfig, load_config
 from xbloom_barista.device.session import (
     DeviceSession,
     device_mutex,
@@ -832,3 +832,245 @@ def test_context_three_step_bean_dedup_aliases_iced_and_compact_cli(
     env_s = json.loads(r_start.stdout)
     assert env_s["data"]["brew_started"] and isinstance(env_s["data"]["estimated_total_s"], int)
     assert any(w.get("code") == "W_CARD_COPY_LONG" for w in env_s["warnings"])
+
+
+async def test_auto_switch_pro_and_post_brew_mode_restore_and_single_shot_cli(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home_dir = tmp_path / "mode_home"
+    home_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("XBAR_HOME", str(home_dir))
+    monkeypatch.setenv("XB_TRANSPORT", "sim")
+
+    # 1. Config-driven auto_switch_pro=true + post_brew_mode="auto" switches Auto -> Pro -> brew -> Auto
+    (home_dir / "config.toml").write_text(
+        'allow_remote_start = true\nauto_switch_pro = true\npost_brew_mode = "auto"\n',
+        encoding="utf-8",
+    )
+    cfg = load_config(home_dir)
+    assert cfg.auto_switch_pro is True and cfg.post_brew_mode == "auto"
+
+    sample_raw = yaml.safe_load(
+        (
+            Path(__file__).resolve().parents[1] / "examples/recipes/ethiopia-washed-v1.yaml"
+        ).read_text(encoding="utf-8")
+    )
+    _, _, res = await brew_service.start_brew_on_device(
+        cfg,
+        sample_raw,
+        cli_transport="sim",
+        scenario="auto-mode",
+        background=False,
+        export_png=False,
+    )
+    assert res["state"] == "COMPLETED"
+    assert res["initial_mode"] == "auto"
+    assert res["final_mode"] == "auto"
+    assert res["post_brew_mode_switched"] is True
+    assert res["card_generated"] is True
+
+    # 2. Non-fatal warning when post-brew mode restore fails (completed brew & card remain intact)
+    async def _boom_restore(self, target_mode):
+        raise XBarError(ErrorCode.E_DEVICE_REFUSED, "Simulated enjoy screen refusal")
+
+    monkeypatch.setattr(
+        "xbloom_barista.device.session.DeviceSession.restore_mode_after_brew", _boom_restore
+    )
+    _, _, res_warn = await brew_service.start_brew_on_device(
+        cfg,
+        sample_raw,
+        cli_transport="sim",
+        scenario="auto-mode",
+        background=False,
+        force_again=True,
+        export_png=False,
+    )
+    assert res_warn["state"] == "COMPLETED"
+    assert res_warn["card_generated"] is True
+    assert res_warn["post_brew_mode_switched"] is False
+    assert any(w["code"] == "W_POST_BREW_MODE_SWITCH_FAILED" for w in res_warn["warnings"])
+
+    # brew result surfaces the recorded post-brew mode warning on BOTH card and --no-card paths
+    res_q = await brew_service.get_brew_result(cfg, res_warn["brew_id"], export_png=False)
+    assert any(w["code"] == "W_POST_BREW_MODE_SWITCH_FAILED" for w in res_q["warnings"])
+    res_q_nocard = await brew_service.get_brew_result(
+        cfg, res_warn["brew_id"], render_card=False, export_png=False
+    )
+    assert res_q_nocard["initial_mode"] == "auto"
+    assert res_q_nocard["final_mode"] == "pro"
+    assert any(w["code"] == "W_POST_BREW_MODE_SWITCH_FAILED" for w in res_q_nocard["warnings"])
+
+    # 3. `post_brew_mode = "restore"` restores auto when started in auto, and leaves pro in pro
+    monkeypatch.undo()
+    monkeypatch.setenv("XBAR_HOME", str(home_dir))
+    monkeypatch.setenv("XB_TRANSPORT", "sim")
+    (home_dir / "config.toml").write_text(
+        'allow_remote_start = true\nauto_switch_pro = true\npost_brew_mode = "restore"\n',
+        encoding="utf-8",
+    )
+    cfg_restore = load_config(home_dir)
+    _, _, res_rest_auto = await brew_service.start_brew_on_device(
+        cfg_restore,
+        sample_raw,
+        cli_transport="sim",
+        scenario="auto-mode",
+        background=False,
+        force_again=True,
+        export_png=False,
+    )
+    assert res_rest_auto["initial_mode"] == "auto"
+    assert res_rest_auto["final_mode"] == "auto"
+    assert res_rest_auto["post_brew_mode_switched"] is True
+
+    _, _, res_rest_pro = await brew_service.start_brew_on_device(
+        cfg_restore,
+        sample_raw,
+        cli_transport="sim",
+        background=False,
+        force_again=True,
+        export_png=False,
+    )
+    assert res_rest_pro["initial_mode"] == "pro"
+    assert res_rest_pro["final_mode"] == "pro"
+    assert res_rest_pro["post_brew_mode_switched"] is False
+
+    # 4. Execute-time refusal after Auto->Pro switch rolls machine back to Auto cleanly
+    orig_make = brew_service.make_transport
+    created_sims: list[Any] = []
+
+    def _make_auto_refuse(*args: Any, **kwargs: Any) -> Any:
+        sim = orig_make(*args, **kwargs)
+        sim.state.mode = "auto"
+        sim.faults.add("refuse-start")
+        created_sims.append(sim)
+        return sim
+
+    monkeypatch.setattr(brew_service, "make_transport", _make_auto_refuse)
+    with pytest.raises(XBarError) as exc_ref:
+        await brew_service.start_brew_on_device(
+            cfg_restore,
+            sample_raw,
+            cli_transport="sim",
+            background=False,
+            force_again=True,
+            export_png=False,
+        )
+    assert exc_ref.value.code == ErrorCode.E_DEVICE_REFUSED
+    assert created_sims and created_sims[-1].state.mode == "auto"
+
+
+def test_cli_device_mode_and_single_shot_brew_start_from_bean(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home_dir = tmp_path / "cli_mode_home"
+    home_dir.mkdir(parents=True, exist_ok=True)
+    (home_dir / "config.toml").write_text(
+        'allow_remote_start = true\nauto_switch_pro = true\npost_brew_mode = "auto"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("XBAR_HOME", str(home_dir))
+    monkeypatch.setenv("XB_TRANSPORT", "sim")
+
+    # 1. CLI `xbar device mode pro|auto`
+    runner = CliRunner()
+    r_mode = runner.invoke(
+        app, ["device", "mode", "pro", "--transport", "sim", "--scenario", "auto-mode", "--json"]
+    )
+    assert r_mode.exit_code == 0, r_mode.stdout
+    mode_env = json.loads(r_mode.stdout)
+    assert mode_env["data"]["previous_mode"] == "auto"
+    assert mode_env["data"]["mode"] == "pro"
+    assert mode_env["data"]["switched"] is True
+
+    # 2. Single-shot `xbar brew start --bean-file -` preserves bean input_warnings
+    bean_yaml = (
+        "name: 翡翠庄园绿标\norigin: 巴拿马\nvarietal: 瑰夏\nvariety: 波旁\n"
+        "process: 水洗\nroast_level: light\nextra_field: ignored\n"
+    )
+    r_one_shot = runner.invoke(
+        app,
+        [
+            "brew",
+            "start",
+            "--bean-file",
+            "-",
+            "--dose",
+            "16",
+            "--goal",
+            "sweet",
+            "--card-copy",
+            "预计入口柑橘与红茶清甜。",
+            "--post-brew-mode",
+            "keep",
+            "--no-png",
+            "--transport",
+            "sim",
+            "--json",
+        ],
+        input=bean_yaml,
+    )
+    assert r_one_shot.exit_code == 0, r_one_shot.stdout
+    one_env = json.loads(r_one_shot.stdout)
+    assert one_env["data"]["brew_started"] is True
+    assert one_env["data"]["dose_g"] == 16
+    assert one_env["data"]["bean"]["name"] == "翡翠庄园绿标"
+    assert one_env["data"]["plan"]["recipe_id"] == one_env["data"]["recipe_id"]
+    warn_codes = {w["code"] for w in one_env["warnings"]}
+    assert {"W_BEAN_ALIAS_CONFLICT", "W_BEAN_UNKNOWN_FIELDS_IGNORED"} <= warn_codes
+
+    # 3. Incompatible flags on explicit recipe source fail fast with E_SCHEMA (never silently ignored)
+    sample_path = str(
+        Path(__file__).resolve().parents[1] / "examples/recipes/ethiopia-washed-v1.yaml"
+    )
+    r_bad_flags = runner.invoke(
+        app,
+        ["brew", "start", sample_path, "--dose", "18", "--iced", "--transport", "sim", "--json"],
+    )
+    assert r_bad_flags.exit_code == 2
+    assert json.loads(r_bad_flags.stdout)["errors"][0]["code"] == "E_SCHEMA"
+
+    # 4. Single-shot `--iced` requires explicit `--ice-ready` confirmation before starting
+    r_iced_block = runner.invoke(
+        app,
+        ["brew", "start", "--bean-file", "-", "--iced", "--transport", "sim", "--json"],
+        input=bean_yaml,
+    )
+    assert r_iced_block.exit_code == 3
+    iced_err = json.loads(r_iced_block.stdout)["errors"][0]
+    assert iced_err["code"] == "E_SAFETY_POLICY"
+    assert iced_err["details"]["requires_ice_confirmation"] is True
+    assert iced_err["details"]["ice_g"] > 0
+
+    r_iced_ok = runner.invoke(
+        app,
+        [
+            "brew",
+            "start",
+            "--bean-file",
+            "-",
+            "--iced",
+            "--ice-ready",
+            "--no-png",
+            "--transport",
+            "sim",
+            "--json",
+        ],
+        input=bean_yaml,
+    )
+    assert r_iced_ok.exit_code == 0, r_iced_ok.stdout
+    assert json.loads(r_iced_ok.stdout)["data"]["brew_started"] is True
+
+    # 5. Single-shot MUST still honor allow_remote_start = false BEFORE writing any bean or plan
+    fresh_home = tmp_path / "denied_home"
+    fresh_home.mkdir(parents=True, exist_ok=True)
+    (fresh_home / "config.toml").write_text("allow_remote_start = false\n", encoding="utf-8")
+    monkeypatch.setenv("XBAR_HOME", str(fresh_home))
+    r_blocked = runner.invoke(
+        app,
+        ["brew", "start", "--bean-file", "-", "--transport", "sim", "--json"],
+        input=bean_yaml,
+    )
+    assert r_blocked.exit_code == 3
+    assert json.loads(r_blocked.stdout)["errors"][0]["code"] == "E_SAFETY_POLICY"
+    assert not (fresh_home / "beans").exists()
+    assert not (fresh_home / ".plans").exists()

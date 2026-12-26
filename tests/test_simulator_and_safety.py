@@ -614,6 +614,21 @@ class _FakeRealBleTransport:
             self._emit(inspector.build_inbound_frame(pf.opcode, b"\x00\x00\x00\x00"))
             return
 
+        if pf.opcode == spec.CMD_MODE_TYPE:
+            if pf.payload.hex() == "00000000":
+                self.mode_hex = "00000000"
+                self.ui_state = spec.ACTIVITY_PRO_HOME_CODE
+            elif pf.payload.hex() == "91327856":
+                self.mode_hex = "91327856"
+                self.ui_state = spec.ACTIVITY_AUTO_HOME_CODE
+            self._emit(inspector.build_inbound_frame(pf.opcode, b"\x00\x00\x00\x00"))
+            self._emit(
+                inspector.build_inbound_frame(
+                    spec.NOTIFY_MACHINE_ACTIVITY, struct.pack("<I", self.ui_state)
+                )
+            )
+            return
+
         if pf.opcode == spec.CMD_SLOT_RECIPE_SEND:
             if self.drop_first_11510:
                 self.drop_first_11510 = False
@@ -770,3 +785,332 @@ def test_scale_settle_activity_4_5_does_not_clobber_brew_state() -> None:
         st.apply_activity(4)
         st.apply_activity(5)
         assert st.brew == start_state
+
+
+async def test_real_ble_mode_switch_fast_8023_and_load_skips_redundant_8100() -> None:
+    tr = _FakeRealBleTransport(initial_ui_state=65, initial_grind=54, mode_hex="91327856")
+    recipe = _sample_recipe(grind_size=55)
+    compiled, plan = compile_recipe(recipe)
+
+    async with DeviceSession(tr, command_timeout_s=0.3) as session:
+        assert session.state.mode == "auto"
+        # Auto -> Pro confirmed directly by 8023=1 without sending an extra 8100
+        switched = await session.set_mode("pro")
+        assert switched is True
+        assert session.state.mode == "pro"
+        assert session.state.ui_state == 1
+        assert tr.tx_opcodes.count(spec.CMD_HANDSHAKE) == 1
+
+        # Idempotent no-op when already in Pro
+        assert await session.set_mode("pro") is False
+
+        # Load recipe: 8023=31 confirms ARMED directly without an extra post-8001 8100
+        outcome = await session.load_recipe(recipe, compiled, plan=plan)
+        assert outcome.load_state == BrewState.ARMED
+        assert outcome.readback_status == "deferred"
+        assert tr.tx_opcodes.count(spec.CMD_HANDSHAKE) == 1
+
+        # Unload and switch back Pro -> Auto via 11511 + 8023=65
+        assert await session.unload_recipe() is True
+        switched_back = await session.set_mode("auto")
+        assert switched_back is True
+        assert session.state.mode == "auto"
+        assert session.state.ui_state == 65
+        assert tr.tx_opcodes.count(spec.CMD_MODE_TYPE) == 2
+
+
+async def test_real_ble_sleep_reconnect_supports_two_wake_cycles() -> None:
+    class _TwoSleepTransport(_FakeRealBleTransport):
+        async def write(self, data: bytes, *, response: bool = False) -> None:
+            if self.connect_count <= 2:
+                return  # Deep sleep across first 2 attempts
+            await super().write(data, response=response)
+
+    tr = _TwoSleepTransport(initial_ui_state=1)
+    async with DeviceSession(
+        tr,
+        command_timeout_s=0.1,
+        handshake_retries=1,
+        sleep_reconnect_delay_s=0.01,
+        sleep_reconnect_attempts=2,
+    ) as session:
+        assert tr.connect_count == 3
+        assert session.state.brew == BrewState.IDLE
+
+
+async def test_bleak_transport_filtered_service_scan_and_no_double_scan(monkeypatch) -> None:
+    import sys
+    import types
+
+    from xbloom_barista.transport.bleak_transport import BleakTransport
+
+    scan_calls: list[dict[str, object]] = []
+
+    class _FakeChar:
+        max_write_without_response_size = 244
+
+    class _FakeServices:
+        def get_service(self, uuid: str):
+            return object() if uuid == spec.BLE_SERVICE_UUID else None
+
+        def get_characteristic(self, uuid: str):
+            return _FakeChar()
+
+    class _FakeDev:
+        def __init__(self, address: str, name: str) -> None:
+            self.address = address
+            self.name = name
+
+    class _FakeClient:
+        connect_calls = 0
+
+        def __init__(self, target, timeout: float = 10.0, disconnected_callback=None) -> None:
+            self.target = target
+            self.is_connected = False
+            self.services = _FakeServices()
+
+        async def connect(self) -> None:
+            _FakeClient.connect_calls += 1
+            self.is_connected = True
+
+        async def disconnect(self) -> None:
+            self.is_connected = False
+
+        async def stop_notify(self, uuid: str) -> None:
+            pass
+
+    class _FakeScanner:
+        return_on_filtered = True
+        return_on_unfiltered = False
+
+        @classmethod
+        async def find_device_by_address(cls, addr: str, timeout: float = 4.0, **kwargs):
+            scan_calls.append({"addr": addr, "timeout": timeout, **kwargs})
+            if kwargs.get("service_uuids") and cls.return_on_filtered:
+                return _FakeDev(addr, "XBLOOM FAST")
+            if not kwargs.get("service_uuids") and cls.return_on_unfiltered:
+                return _FakeDev(addr, "XBLOOM FALLBACK")
+            return None
+
+    fake_bleak = types.ModuleType("bleak")
+    fake_bleak.BleakClient = _FakeClient  # type: ignore[attr-defined]
+    fake_bleak.BleakScanner = _FakeScanner  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "bleak", fake_bleak)
+    monkeypatch.setitem(sys.modules, "bleak_retry_connector", None)  # type: ignore[arg-type]
+
+    # 1. Fast path: filtered service_uuids succeeds in 1 scan call
+    tr = BleakTransport(post_subscribe_delay_s=0.0)
+    await tr.connect(address="UUID-FAST")
+    assert len(scan_calls) == 1
+    assert scan_calls[0].get("service_uuids") == [spec.BLE_SERVICE_UUID]
+    await tr.disconnect()
+
+    # 2. Miss path: filtered -> unfiltered fallback -> raises E_DEVICE_NOT_FOUND (no 3rd scan via BleakClient)
+    scan_calls.clear()
+    _FakeScanner.return_on_filtered = False
+    _FakeScanner.return_on_unfiltered = False
+    _FakeClient.connect_calls = 0
+    with pytest.raises(XBarError) as exc_miss:
+        await tr.connect(address="UUID-MISSING")
+    assert exc_miss.value.code == ErrorCode.E_DEVICE_NOT_FOUND
+    assert len(scan_calls) == 2
+    assert _FakeClient.connect_calls == 0
+
+    # 3. Bluetooth turned off / permission error must map to E_BLE_PERMISSION even with explicit address
+    class _OffScanner(_FakeScanner):
+        @classmethod
+        async def find_device_by_address(cls, addr: str, timeout: float = 4.0, **kwargs):
+            raise RuntimeError("Bluetooth device is turned off")
+
+    fake_bleak.BleakScanner = _OffScanner  # type: ignore[attr-defined]
+    with pytest.raises(XBarError) as exc_off:
+        await tr.connect(address="UUID-OFF")
+    assert exc_off.value.code == ErrorCode.E_BLE_PERMISSION
+
+
+async def test_p0_load_31_then_user_exit_1_refuses_arm_and_blocks_8002() -> None:
+    import struct
+
+    from xbloom_barista.protocol import inspector
+
+    class _ExitAfterArmTransport(_FakeRealBleTransport):
+        async def write(self, data: bytes, *, response: bool = False) -> None:
+            pf = inspector.parse_frame(data)
+            if pf.opcode in (spec.CMD_RECIPE_GRIND, spec.CMD_RECIPE_NO_GRIND):
+                self.tx_opcodes.append(pf.opcode)
+                self._emit(inspector.build_inbound_frame(pf.opcode, b"\x00\x00\x00\x00"))
+                self._emit(
+                    inspector.build_inbound_frame(
+                        spec.NOTIFY_MACHINE_ACTIVITY, struct.pack("<I", spec.ACTIVITY_HELD_CODE)
+                    )
+                )
+                # Machine exits armed screen back to home 1 immediately after 31
+                self.ui_state = 1
+                self._emit(
+                    inspector.build_inbound_frame(
+                        spec.NOTIFY_MACHINE_ACTIVITY, struct.pack("<I", 1)
+                    )
+                )
+                return
+            await super().write(data, response=response)
+
+    tr = _ExitAfterArmTransport(initial_ui_state=1, initial_grind=54)
+    recipe = _sample_recipe(grind_size=55)
+    compiled, plan = compile_recipe(recipe)
+    async with DeviceSession(tr, command_timeout_s=0.3) as session:
+        with pytest.raises(XBarError) as exc_info:
+            await session.load_recipe(recipe, compiled, plan=plan)
+        assert exc_info.value.code == ErrorCode.E_DEVICE_REFUSED
+        assert session.state.brew != BrewState.ARMED
+        with pytest.raises(XBarError) as exc_exec:
+            await session.execute_armed_recipe()
+        assert exc_exec.value.code == ErrorCode.E_SAFETY_POLICY
+        assert spec.CMD_EXECUTE not in tr.tx_opcodes
+
+
+async def test_p0_execute_rechecks_state_after_quiet_wait_before_8002() -> None:
+    import struct
+
+    from xbloom_barista.protocol import inspector
+
+    for scenario in ("exit_to_home", "cup_removed", "fault"):
+        tr = _FakeRealBleTransport(initial_ui_state=1, initial_grind=54)
+        recipe = _sample_recipe(grind_size=55)
+        compiled, plan = compile_recipe(recipe)
+        async with DeviceSession(tr, command_timeout_s=0.3) as session:
+            await session.load_recipe(recipe, compiled, plan=plan)
+            assert session.state.brew == BrewState.ARMED
+
+            # Force a brief quiet wait and inject a hazardous event mid-sleep
+            async def _inject_during_wait(
+                _min_gap: float = 1.5,
+                _sc: str = scenario,
+                _tr: _FakeRealBleTransport = tr,
+            ) -> None:
+                if _sc == "exit_to_home":
+                    _tr._emit(
+                        inspector.build_inbound_frame(
+                            spec.NOTIFY_MACHINE_ACTIVITY, struct.pack("<I", 1)
+                        )
+                    )
+                elif _sc == "cup_removed":
+                    _tr._emit(
+                        inspector.build_inbound_frame(
+                            spec.NOTIFY_WEIGHT_2, struct.pack("<f", -200.0)
+                        )
+                    )
+                elif _sc == "fault":
+                    _tr._emit(inspector.build_inbound_frame(40517, struct.pack("<I", 1)))
+
+            session._wait_quiet_after_handshake = _inject_during_wait  # type: ignore[method-assign]
+            with pytest.raises(XBarError):
+                await session.execute_armed_recipe()
+            assert spec.CMD_EXECUTE not in tr.tx_opcodes
+
+
+async def test_p1_sleep_ui_state_10_reconnect_and_restore_mode_retry_on_real_ble() -> None:
+    import struct
+
+    from xbloom_barista.protocol import inspector
+
+    class _Sleep10AndEnjoyRetryTransport(_FakeRealBleTransport):
+        def __init__(self) -> None:
+            super().__init__(initial_ui_state=10, mode_hex="91327856")
+            self.mode_11511_calls = 0
+
+        async def write(self, data: bytes, *, response: bool = False) -> None:
+            pf = inspector.parse_frame(data)
+            if pf.opcode == spec.CMD_HANDSHAKE and self.connect_count == 2:
+                self.ui_state = 65  # Woke up on reconnect
+            if pf.opcode == spec.CMD_MODE_TYPE and pf.payload.hex() == "91327856":
+                self.tx_opcodes.append(pf.opcode)
+                self.mode_11511_calls += 1
+                if self.mode_11511_calls == 1:
+                    # First attempt refused on post-brew Enjoy screen; then home 1 arrives
+                    payload = bytearray(16)
+                    payload[12:15] = (256).to_bytes(3, "big")
+                    self._emit(inspector.build_inbound_frame(pf.opcode, bytes(payload)))
+                    self.ui_state = 1
+                    self._emit(
+                        inspector.build_inbound_frame(
+                            spec.NOTIFY_MACHINE_ACTIVITY, struct.pack("<I", 1)
+                        )
+                    )
+                    return
+            await super().write(data, response=response)
+
+    tr = _Sleep10AndEnjoyRetryTransport()
+    async with DeviceSession(
+        tr, command_timeout_s=0.2, sleep_reconnect_delay_s=0.01, sleep_reconnect_attempts=2
+    ) as session:
+        assert tr.connect_count == 2
+        assert session.state.ui_state == 65
+        assert session.state.brew == BrewState.IDLE
+
+        # Switch Auto -> Pro, simulate completed brew, then restore_mode_after_brew retries cleanly
+        assert await session.set_mode("pro") is True
+        session.state.brew = BrewState.COMPLETED
+        res = await session.restore_mode_after_brew("auto")
+        assert res["switched"] is True
+        assert session.state.mode == "auto"
+        assert tr.mode_11511_calls == 2
+
+
+async def test_p1_lost_8023_31_fallback_40521_executes_and_manual_start_preserves_running() -> None:
+    import struct
+
+    from xbloom_barista.protocol import inspector
+
+    class _Drop8023ArmTransport(_FakeRealBleTransport):
+        async def write(self, data: bytes, *, response: bool = False) -> None:
+            pf = inspector.parse_frame(data)
+            if pf.opcode in (spec.CMD_RECIPE_GRIND, spec.CMD_RECIPE_NO_GRIND):
+                self.tx_opcodes.append(pf.opcode)
+                self.ui_state = spec.ACTIVITY_HELD_CODE
+                # ACK 8001, but drop 8023=31 so load_recipe must fall back to 40521 (leaving activity=1/29)
+                self._emit(inspector.build_inbound_frame(pf.opcode, b"\x00\x00\x00\x00"))
+                return
+            if pf.opcode == spec.CMD_EXECUTE:
+                self.tx_opcodes.append(pf.opcode)
+                self._emit(inspector.build_inbound_frame(pf.opcode, b"\x00\x00\x00\x00"))
+                self._emit(inspector.build_inbound_frame(40502, b"\x00\x00\x00\x00"))
+                return
+            await super().write(data, response=response)
+
+    tr = _Drop8023ArmTransport(initial_ui_state=1, initial_grind=54)
+    recipe = _sample_recipe(grind_size=55)
+    compiled, plan = compile_recipe(recipe)
+
+    async with DeviceSession(tr, command_timeout_s=0.3) as session:
+        await session.load_recipe(recipe, compiled, plan=plan)
+        assert session.state.brew == BrewState.ARMED
+        # Even if wake code 29 arrives after 40521(ui_state=31), armed evidence stays valid
+        tr._emit(inspector.build_inbound_frame(spec.NOTIFY_MACHINE_ACTIVITY, struct.pack("<I", 29)))
+
+        async def _no_wait(_gap: float = 1.5) -> None:
+            return
+
+        session._wait_quiet_after_handshake = _no_wait  # type: ignore[method-assign]
+        exec_out = await session.execute_armed_recipe()
+        assert exec_out.confirmed_running is True
+        assert spec.CMD_EXECUTE in tr.tx_opcodes
+
+    # Manual start + subsequent low water during quiet wait must NOT send 8017 and MUST set brew_may_be_running=True
+    tr2 = _FakeRealBleTransport(initial_ui_state=1, initial_grind=54)
+    async with DeviceSession(tr2, command_timeout_s=0.3) as session2:
+        await session2.load_recipe(recipe, compiled, plan=plan)
+
+        async def _manual_start_then_low_water(_gap: float = 1.5) -> None:
+            tr2._emit(
+                inspector.build_inbound_frame(spec.NOTIFY_MACHINE_ACTIVITY, struct.pack("<I", 34))
+            )
+            tr2._emit(
+                inspector.build_inbound_frame(spec.NOTIFY_LACK_OF_WATER, struct.pack("<I", 0))
+            )
+
+        session2._wait_quiet_after_handshake = _manual_start_then_low_water  # type: ignore[method-assign]
+        with pytest.raises(XBarError) as exc_manual:
+            await session2.execute_armed_recipe()
+        assert exc_manual.value.details.get("brew_may_be_running") is True
+        assert spec.CMD_QUIT_RECIPE not in tr2.tx_opcodes
+        assert spec.CMD_EXECUTE not in tr2.tx_opcodes

@@ -427,6 +427,52 @@ def cmd_device_status(
     )
 
 
+@device_app.command("mode")
+def cmd_device_mode(
+    target: str = typer.Argument(..., help="目标模式: pro | auto（auto 即机身预制模式）"),
+    transport: str | None = typer.Option(None, "--transport", help="传输层: sim | ble"),
+    address: str | None = typer.Option(None, "--address", help="BLE 设备地址/UUID。"),
+    scenario: str | None = typer.Option(None, "--scenario", help="模拟器场景。"),
+    record_trace: Path | None = typer.Option(
+        None, "--record-trace", help="将 BLE 收发帧保存到 JSONL 文件。"
+    ),
+    lang: str | None = typer.Option(None, "--lang", help="输出语言: zh | en"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    try:
+        cfg = load_config()
+        eff_lang = _eff_lang(cfg, lang)
+        kind, simulated, result = asyncio.run(
+            brew_service.set_device_mode(
+                cfg,
+                target,
+                cli_transport=transport,
+                address=address,
+                scenario=scenario,
+                record_trace=record_trace,
+            )
+        )
+        msg_key = "device.mode.switched" if result.get("switched") else "device.mode.unchanged"
+        summary = t(
+            msg_key,
+            eff_lang,
+            previous_mode=result.get("previous_mode") or "unknown",
+            mode=result.get("mode") or target,
+            ui_state=result.get("ui_state"),
+        )
+        _emit(
+            command="device.mode",
+            ok=True,
+            as_json=as_json,
+            transport=kind,
+            simulated=simulated,
+            data=result,
+            human_summary=summary,
+        )
+    except Exception as exc:
+        _handle_error("device.mode", exc, as_json=as_json, transport=transport)
+
+
 @device_app.command("watch")
 def cmd_device_watch(
     duration: float = typer.Option(15.0, "--duration", help="只读监听实时遥测的时长（秒）。"),
@@ -694,8 +740,15 @@ def cmd_brew_load(
     source: str = typer.Argument(..., help="配方 YAML/JSON 文件路径，或 '-' 从 stdin 读取。"),
     transport: str | None = typer.Option(None, "--transport", help="传输层: sim | ble | replay"),
     address: str | None = typer.Option(None, "--address"),
-    auto_switch_pro: bool = typer.Option(
-        False, "--auto-switch-pro", help="如处于 Auto 模式则自动切换为 Pro 模式。"
+    auto_switch_pro: bool | None = typer.Option(
+        None,
+        "--auto-switch-pro/--no-auto-switch-pro",
+        help="如处于 Auto 预制模式则自动切换为 Pro 模式（默认继承 config.toml 中的 auto_switch_pro）。",
+    ),
+    post_brew_mode: str | None = typer.Option(
+        None,
+        "--post-brew-mode",
+        help="监听至冲煮完成后自动切换模式: keep | restore | auto | pro（默认继承 config.toml）。",
     ),
     watch: float = typer.Option(0.0, "--watch", help="上膛后继续保持连接监听 N 秒并记录实时遥测。"),
     scenario: str | None = typer.Option(None, "--scenario", help="模拟器故障/状态场景。"),
@@ -720,6 +773,7 @@ def cmd_brew_load(
                 cli_transport=transport,
                 address=address,
                 auto_switch_pro=auto_switch_pro,
+                post_brew_mode=post_brew_mode,
                 watch_s=watch,
                 scenario=scenario,
                 replay_trace=replay_trace,
@@ -757,9 +811,27 @@ def cmd_brew_load(
 
 @brew_app.command("start")
 def cmd_brew_start(
-    source: str = typer.Argument(..., help="配方 YAML/JSON 文件路径，或 '-' 从 stdin 读取。"),
+    source: str | None = typer.Argument(
+        None,
+        help="配方 YAML/JSON 文件路径，或 '-' 从 stdin 读取；使用 --bean-file 一步直冲时可省略。",
+    ),
     bean: Path | None = typer.Option(
-        None, "--bean", help="可选：顺带建档并关联的豆子 YAML/JSON 文件。"
+        None, "--bean", help="可选：顺带建档并关联的豆子 YAML/JSON 文件（配合配方路径使用）。"
+    ),
+    bean_file: str | None = typer.Option(
+        None,
+        "--bean-file",
+        help="一步直冲：传入豆子 YAML/JSON 路径或 '-'，自动建档、匹配方案并直接开冲（省去额外一次 context 往返）。",
+    ),
+    goal: str | None = typer.Option(
+        None, "--goal", help="配合 --bean-file 使用的口味偏好: balanced | sweet | bright | body"
+    ),
+    dose: int | None = typer.Option(
+        None, "--dose", help="配合 --bean-file 使用的粉量（克），不填默认 15g。"
+    ),
+    iced: bool = typer.Option(False, "--iced", help="配合 --bean-file 使用：优先匹配冰手冲方案。"),
+    ice_ready: bool = typer.Option(
+        False, "--ice-ready", help="配合 --bean-file --iced 使用：确认壶底已按方案放好冰块。"
     ),
     card_copy: str | None = typer.Option(
         None, "--card-copy", help="可选：面向普通用户的预计风味一句话（写入结果卡，用“预计…”）。"
@@ -780,8 +852,15 @@ def cmd_brew_start(
     ),
     transport: str | None = typer.Option(None, "--transport", help="传输层: sim | ble | replay"),
     address: str | None = typer.Option(None, "--address"),
-    auto_switch_pro: bool = typer.Option(
-        False, "--auto-switch-pro", help="如处于 Auto 模式则自动切换为 Pro 模式。"
+    auto_switch_pro: bool | None = typer.Option(
+        None,
+        "--auto-switch-pro/--no-auto-switch-pro",
+        help="如处于 Auto 预制模式则自动切换为 Pro 模式（默认继承 config.toml 中的 auto_switch_pro）。",
+    ),
+    post_brew_mode: str | None = typer.Option(
+        None,
+        "--post-brew-mode",
+        help="冲煮完成后自动切换模式: keep | restore | auto | pro（默认继承 config.toml）。",
     ),
     scenario: str | None = typer.Option(None, "--scenario", help="模拟器故障/状态场景。"),
     replay_trace: Path | None = typer.Option(None, "--replay-trace"),
@@ -797,8 +876,88 @@ def cmd_brew_start(
     try:
         cfg = load_config()
         eff_lang = _eff_lang(cfg, lang)
-        raw = recipe_service.read_recipe_raw(source)
-        raw_bean = recipe_service.read_recipe_raw(str(bean)) if bean is not None else None
+        matched_bean: dict[str, Any] | None = None
+        matched_plan: dict[str, Any] | None = None
+        ctx_warnings: list[dict[str, Any]] = []
+        raw_bean: dict[str, Any] | None = None
+
+        if bean_file is not None:
+            if source is not None:
+                raise XBarError(
+                    ErrorCode.E_SCHEMA,
+                    "Do not pass both a recipe source and --bean-file; use --bean with a recipe source, or --bean-file alone.",
+                    exit_code=ExitCode.VALIDATION_ERROR,
+                )
+            if bean is not None:
+                raise XBarError(
+                    ErrorCode.E_SCHEMA,
+                    "Do not pass both --bean and --bean-file; use --bean-file alone for single-shot brew.",
+                    exit_code=ExitCode.VALIDATION_ERROR,
+                )
+            if ice_ready and not iced:
+                raise XBarError(
+                    ErrorCode.E_SCHEMA,
+                    "--ice-ready requires --iced.",
+                    exit_code=ExitCode.VALIDATION_ERROR,
+                )
+            brew_service._ensure_remote_start_allowed(cfg)
+            brew_service._resolve_post_brew_mode(post_brew_mode, cfg)
+            norm_goal = goal.strip().lower() if goal else None
+            if norm_goal is not None and norm_goal not in ("balanced", "sweet", "bright", "body"):
+                raise XBarError(
+                    ErrorCode.E_SCHEMA,
+                    f"Invalid --goal '{goal}'. Allowed: balanced | sweet | bright | body.",
+                    exit_code=ExitCode.VALIDATION_ERROR,
+                )
+            bean_payload = recipe_service.read_recipe_raw(bean_file)
+            ctx = journal_service.build_agent_context(
+                cfg,
+                raw_bean=bean_payload,
+                goal=norm_goal,  # type: ignore[arg-type]
+                dose_g=dose,
+                iced=iced,
+                verbose=False,
+                lang=eff_lang,
+            )
+            ctx_warnings = list(ctx.get("input_warnings") or [])
+            matched_bean = ctx.get("bean")
+            matched_plan = ctx.get("plan")
+            if not matched_plan or not matched_plan.get("recipe_path"):
+                raise XBarError(
+                    ErrorCode.E_NOT_FOUND,
+                    "Could not generate a validated brew plan for the supplied bean.",
+                    exit_code=ExitCode.VALIDATION_ERROR,
+                )
+            if iced and not ice_ready:
+                ice_g = matched_plan.get("ice_g") or 100
+                raise XBarError(
+                    ErrorCode.E_SAFETY_POLICY,
+                    f"Flash-iced brew requires {ice_g}g ice in the server before starting.",
+                    exit_code=ExitCode.SAFETY_REJECTED,
+                    hint=f"Confirm {ice_g}g ice is placed in the cup/server, then re-run with `--ice-ready` (or run `xbar brew start {matched_plan['recipe_path']}`).",
+                    details={
+                        "requires_ice_confirmation": True,
+                        "ice_g": ice_g,
+                        "plan": matched_plan,
+                    },
+                )
+            raw = recipe_service.read_recipe_raw(str(matched_plan["recipe_path"]))
+        else:
+            if source is None:
+                raise XBarError(
+                    ErrorCode.E_SCHEMA,
+                    "Provide either a recipe file path (or '-') or --bean-file <path|->.",
+                    exit_code=ExitCode.VALIDATION_ERROR,
+                )
+            if goal is not None or dose is not None or iced or ice_ready:
+                raise XBarError(
+                    ErrorCode.E_SCHEMA,
+                    "--goal, --dose, --iced, and --ice-ready only apply when using --bean-file (use `xbar recipe scale` or `xbar context` for an explicit recipe file).",
+                    exit_code=ExitCode.VALIDATION_ERROR,
+                )
+            raw = recipe_service.read_recipe_raw(source)
+            raw_bean = recipe_service.read_recipe_raw(str(bean)) if bean is not None else None
+
         eff_kind = resolve_transport_name(transport, cfg)
         eff_background = (eff_kind == "ble") if background is None else background
         kind, simulated, result = asyncio.run(
@@ -809,6 +968,7 @@ def cmd_brew_start(
                 cli_transport=eff_kind,
                 address=address,
                 auto_switch_pro=auto_switch_pro,
+                post_brew_mode=post_brew_mode,
                 watch_s=watch,
                 background=eff_background,
                 scenario=scenario,
@@ -821,6 +981,12 @@ def cmd_brew_start(
                 lang=eff_lang,
             )
         )
+        if matched_bean is not None:
+            result["bean"] = matched_bean
+        if matched_plan is not None:
+            result["plan"] = matched_plan
+            if result.get("deduplicated"):
+                result["plan_executed"] = False
         tag = t("brew.load.tag_sim" if simulated else "brew.load.tag_ble", eff_lang)
         summary = t(
             "brew.start.summary",
@@ -837,7 +1003,7 @@ def cmd_brew_start(
         )
         if result.get("text_card"):
             summary = f"{summary}\n\n{result['text_card']}"
-        out_warnings = list(result.get("warnings") or [])
+        out_warnings = [*ctx_warnings, *list(result.get("warnings") or [])]
         if card_copy:
             is_ascii_copy = card_copy.isascii()
             if (not is_ascii_copy and len(card_copy.strip()) > 34) or (
@@ -1013,7 +1179,7 @@ def cmd_preset_sync(
     ),
     transport: str | None = typer.Option(None, "--transport"),
     address: str | None = typer.Option(None, "--address"),
-    auto_switch_pro: bool = typer.Option(False, "--auto-switch-pro"),
+    auto_switch_pro: bool | None = typer.Option(None, "--auto-switch-pro/--no-auto-switch-pro"),
     scenario: str | None = typer.Option(None, "--scenario"),
     record_trace: Path | None = typer.Option(
         None, "--record-trace", help="将 BLE 收发帧保存到 JSONL 文件。"

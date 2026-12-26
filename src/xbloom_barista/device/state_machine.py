@@ -138,8 +138,8 @@ class DeviceSafetyState:
     def apply_activity(self, activity_code: int) -> None:
         self.activity = activity_code
         if activity_code in spec.ACTIVITY_BUSY_CODES:
-            # Activity 36 can trail 40512 ENJOY as brew-done; don't regress COMPLETED -> BREWING
-            if activity_code == 36 and self.brew == BrewState.COMPLETED:
+            # Trailing busy/done activity after 40512 ENJOY must never regress COMPLETED -> BREWING
+            if self.brew == BrewState.COMPLETED:
                 return
             self.brew = BrewState.BREWING
         elif activity_code == spec.ACTIVITY_HELD_CODE:

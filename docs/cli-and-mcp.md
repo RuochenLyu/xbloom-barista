@@ -45,10 +45,11 @@
 |---|---|
 | `xbar device scan [--transport sim\|ble]` | 扫描附近 xBloom Studio 蓝牙设备 |
 | `xbar device info / status [--transport sim\|ble]` | 执行 `8100` 握手并读取固件版本、模式（`pro`/`auto`）、水量、水源与当前研磨刻度 |
+| `xbar device mode <pro\|auto> [--transport sim\|ble]` | 通过 `11511` 切换 Pro 模式或预制（Auto）模式（等同机身中间旋钮按三下，V12.0D.500 实机已验证） |
 | `xbar device watch --duration N [--record-trace file.jsonl]` | 只读监听实时电子秤/旋钮事件并可选录制 JSONL 轨迹 |
 | `xbar brew plan <file\|->` | 离线预演仅上膛指令计划（`[8100, 8102, 8104, 8001/8004]`） |
-| `xbar brew load <file\|-> [--transport sim\|ble] [--auto-switch-pro] [--watch N]` | **仅上膛加载配方**（永不发送启动指令），核对上膛状态，可选持续监听冲煮完成并记录日志 |
-| `xbar brew start <file\|-> [--auto-switch-pro] [--card-copy "..."] [--background/--foreground] [--again]` | **可选远程自动开冲（`8002`）**：需开启 `allow_remote_start = true`；真机 BLE 默认后台 worker 返回 `brew_id`，支持 15 分钟防重复与冲完自动出卡 |
+| `xbar brew load <file\|-> [--transport sim\|ble] [--auto-switch-pro] [--post-brew-mode ...] [--watch N]` | **仅上膛加载配方**（永不发送启动指令），核对上膛状态，可选持续监听冲煮完成、记录日志并切回目标模式 |
+| `xbar brew start [<file\|->] [--bean-file <file\|->] [--goal ...] [--dose N] [--iced --ice-ready] [--auto-switch-pro] [--post-brew-mode ...] [--card-copy "..."] [--background/--foreground] [--again]` | **可选远程自动开冲（`8002`）**：需开启 `allow_remote_start = true`；支持传配方或 `--bean-file -` 一步匹配直冲，真机 BLE 默认后台 worker 返回 `brew_id`，支持 15 分钟防重复、冲完自动出卡并按 `post_brew_mode` 切回预制/原模式 |
 | `xbar brew result <brew_id> [--wait N] [--confirm-finished] [--card/--no-card]` | 查询精简冲煮进度或获取最终 `BrewSummary`、文字卡与 1080×1080 SVG/PNG 分享卡；`--confirm-finished` 用于在电脑重启中断后按用户目视确认结单 |
 | `xbar brew stop` / `xbar brew cancel` | 已上膛时卸除配方，冲煮中发送停止指令（**冲煮中途停止尚未实机验证**，紧急情况请直接断电） |
 | `xbar preset plan <slots.yaml>` | 校验 A/B/C 三槽清单并生成确认哈希 `plan_hash` |
@@ -82,8 +83,10 @@ default_dripper = "omni"           # "omni" | "other" | "xpod"
 preferred_ratio = 17.0             # 个人偏爱粉水比（仅在豆性兼容候选内加权）
 preferred_pours = 5                # 个人偏爱注水段数
 
-# 远程自动开冲（开源默认 false；仅个人本机知情后按需开启）
+# 远程自动开冲与模式自动化（开源默认关闭；仅个人本机知情后按需开启）
 allow_remote_start = false         # 设为 true 后方可使用 `xbar brew start` / MCP `brew_start`
+auto_switch_pro = false            # 设为 true 后，冲煮前若处于预制（Auto）模式会自动切到 Pro 模式
+post_brew_mode = "keep"            # 冲煮完成后自动切换模式："keep" | "restore" | "auto"（切回预制）| "pro"
 
 # 语言
 language = "zh"                    # "zh"（默认）| "en"
@@ -101,7 +104,7 @@ language = "zh"                    # "zh"（默认）| "en"
 `xbar-mcp` 同时兼容 **`mcp 2.x`（`MCPServer`）** 与 **`mcp 1.x`（`FastMCP`）**，所有工具统一返回结构化 JSON（失败时同时返回 `error` 与 `errors[]`），**永不注册**裸蓝牙写入工具；`brew_load` 严格仅上膛，`brew_start` 受 `allow_remote_start = true` 门禁控制（默认拒绝）。
 
 ### 已注册工具列表
-- 环境与设备：`doctor`、`device_status`、`brew_load`（严格仅上膛）、`brew_start`（需本机开启 `allow_remote_start`）、`brew_result`（查进度与结果卡）、`brew_stop`（穿透监听锁停止）
+- 环境与设备：`doctor`、`device_status`、`device_set_mode`、`brew_load`（严格仅上膛）、`brew_start`（需本机开启 `allow_remote_start`，支持只传 `bean_yaml` 一步直冲）、`brew_result`（查进度与结果卡）、`brew_stop`（穿透监听锁停止）
 - 配方校验：`recipe_validate`、`recipe_normalize`
 - 知识库与社区：`kb_search`、`kb_show`、`kb_list_recipes`、`community_search`、`community_get_recipe`
 - 豆子与品鉴闭环：`bean_add`、`get_brew_context`、`journal_feedback`、`suggest_refinement`

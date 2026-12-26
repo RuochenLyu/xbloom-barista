@@ -611,6 +611,9 @@ class BrewExecution(StrictModel):
     user_confirmed_finished: bool = False
     worker_pid: int | None = None
     error_message: str | None = None
+    initial_mode: str | None = None
+    final_mode: str | None = None
+    post_brew_mode_note: str | None = None
 
 
 class BrewRecord(StrictModel):

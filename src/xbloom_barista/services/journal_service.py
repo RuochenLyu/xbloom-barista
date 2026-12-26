@@ -548,6 +548,8 @@ def build_agent_context(
         "language": eff_lang,
         "ready": {
             "allow_remote_start": config.allow_remote_start,
+            "auto_switch_pro": config.auto_switch_pro,
+            "post_brew_mode": config.post_brew_mode,
             "default_transport": config.default_transport,
             "active_brew": (
                 {

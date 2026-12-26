@@ -153,13 +153,15 @@ class DeviceSession:
         command_timeout_s: float = 3.0,
         trace_recorder: TraceRecorder | None = None,
         handshake_retries: int = 2,
-        sleep_reconnect_delay_s: float = 2.0,
+        sleep_reconnect_delay_s: float = 1.5,
+        sleep_reconnect_attempts: int = 2,
     ) -> None:
         self.transport = transport
         self.command_timeout_s = command_timeout_s
         self.trace_recorder = trace_recorder
         self.handshake_retries = max(1, handshake_retries)
         self.sleep_reconnect_delay_s = max(0.0, sleep_reconnect_delay_s)
+        self.sleep_reconnect_attempts = max(0, sleep_reconnect_attempts)
         self.state = DeviceSafetyState()
         self._assembler = xbloom_adapter.create_notification_assembler()
         self._waiters: dict[int, asyncio.Future[bytes]] = {}
@@ -167,7 +169,12 @@ class DeviceSession:
         self._info_cond = asyncio.Condition()
         self._activity_cond = asyncio.Condition()
         self._idle_activity_seq = 0
+        self._pro_home_seq = 0
+        self._auto_home_seq = 0
         self._held_31_seq = 0
+        self._event_clock = 0
+        self._last_armed_31_tick = 0
+        self._last_left_armed_tick = 0
         self._abandoned_seq = 0
         self._brew_start_seq = 0
         self._fault_seq = 0
@@ -214,7 +221,12 @@ class DeviceSession:
         self._assembler = xbloom_adapter.create_notification_assembler()
         self._machine_info_seq = 0
         self._idle_activity_seq = 0
+        self._pro_home_seq = 0
+        self._auto_home_seq = 0
         self._held_31_seq = 0
+        self._event_clock = 0
+        self._last_armed_31_tick = 0
+        self._last_left_armed_tick = 0
         self._abandoned_seq = 0
         self._brew_start_seq = 0
         self._fault_seq = 0
@@ -236,12 +248,18 @@ class DeviceSession:
         self.state.link = LinkState.HANDSHAKING
         handshake_frame = xbloom_adapter.build_handshake_frame()
         prev_seq = self._machine_info_seq
+        hs_timeout = (
+            min(self.command_timeout_s, 2.0)
+            if not self.transport.simulated
+            else self.command_timeout_s
+        )
         await self._send_and_await_ack(
             handshake_frame,
             expected_opcode=spec.CMD_HANDSHAKE,
             allowed_opcodes=frozenset({spec.CMD_HANDSHAKE}),
             operation="handshake",
             max_attempts=self.handshake_retries,
+            timeout_s=hs_timeout,
         )
         await self._wait_for_machine_info_after(
             prev_seq, timeout_s=min(self.command_timeout_s, 3.0), required=False
@@ -254,26 +272,66 @@ class DeviceSession:
         """Connect, subscribe FFE2, and run 8100 handshake.
 
         Observed on sleeping J15 V12.0D.500: the first BLE connection after deep sleep
-        can receive zero inbound frames across 8100 retries, while disconnecting and
-        reconnecting once wakes the MCU cleanly. Reconnect is strictly restricted to
-        initial handshake (never during recipe loading or preset sync).
+        can receive zero inbound frames across 8100 retries (or report sleep ui_state=10),
+        while disconnecting and reconnecting wakes the MCU cleanly. Reconnect is strictly
+        restricted to initial handshake (never during recipe loading or preset sync).
         """
-        try:
-            return await self._connect_and_handshake_once(address=address)
-        except XBarError as exc:
-            if (
-                not self.transport.simulated
-                and exc.code == ErrorCode.E_COMMAND_TIMEOUT
-                and self._inbound_frame_count == 0
-            ):
+        sleep_wake_triggered = False
+        for reconnect_idx in range(self.sleep_reconnect_attempts + 1):
+            try:
+                dev = await self._connect_and_handshake_once(address=address)
+                if (
+                    not self.transport.simulated
+                    and reconnect_idx < self.sleep_reconnect_attempts
+                    and self.state.ui_state == spec.ACTIVITY_SLEEP_CODE
+                    and self.state.brew == BrewState.UNKNOWN
+                ):
+                    # Briefly wait in case 8023 wake/idle arrives right behind 40521(ui_state=10)
+                    prev_idle = self._idle_activity_seq
+                    with contextlib.suppress(TimeoutError):
+                        async with asyncio.timeout(0.5), self._activity_cond:
+                            await self._activity_cond.wait_for(
+                                lambda prev=prev_idle: (
+                                    self._idle_activity_seq > prev
+                                    or self.state.brew != BrewState.UNKNOWN
+                                )
+                            )
+                    if (
+                        self.state.ui_state == spec.ACTIVITY_SLEEP_CODE
+                        and self.state.brew == BrewState.UNKNOWN
+                    ):
+                        sleep_wake_triggered = True
+                        if hasattr(self.transport, "set_disconnect_callback"):
+                            self.transport.set_disconnect_callback(None)
+                        with contextlib.suppress(Exception):
+                            await self.transport.disconnect()
+                        if self.sleep_reconnect_delay_s > 0:
+                            await asyncio.sleep(self.sleep_reconnect_delay_s)
+                        continue
+                return dev
+            except XBarError as exc:
+                zero_inbound_timeout = (
+                    exc.code == ErrorCode.E_COMMAND_TIMEOUT and self._inbound_frame_count == 0
+                )
+                transient_post_wake = sleep_wake_triggered and exc.code in (
+                    ErrorCode.E_DEVICE_NOT_FOUND,
+                    ErrorCode.E_LINK_LOST,
+                )
+                can_wake_retry = (
+                    reconnect_idx < self.sleep_reconnect_attempts
+                    and not self.transport.simulated
+                    and (zero_inbound_timeout or transient_post_wake)
+                )
+                if not can_wake_retry:
+                    raise
+                sleep_wake_triggered = True
                 if hasattr(self.transport, "set_disconnect_callback"):
                     self.transport.set_disconnect_callback(None)
                 with contextlib.suppress(Exception):
                     await self.transport.disconnect()
                 if self.sleep_reconnect_delay_s > 0:
                     await asyncio.sleep(self.sleep_reconnect_delay_s)
-                return await self._connect_and_handshake_once(address=address)
-            raise
+        raise AssertionError("unreachable")
 
     async def _wait_quiet_after_handshake(self, min_gap_s: float = 1.5) -> None:
         """Ensure a conservative quiet gap after 8100/40521 before writing config frames."""
@@ -424,6 +482,133 @@ class DeviceSession:
             if self.state.brew != BrewState.UNKNOWN or self.state.fault_code is not None:
                 return
 
+    async def set_mode(self, target_mode: Literal["pro", "auto"]) -> bool:
+        """Switch xBloom Studio operating mode between 'pro' and 'auto' (Preset) via 11511.
+
+        Returns True if a mode-switch frame was sent and confirmed, False if already in target_mode.
+        On real J15 V12.0D.500, 11511 ACKs in ~0.43s and firmware emits 8023=1 (pro) or 8023=65
+        (auto) ~0.45s later, confirming the switch without needing a disruptive 8100 refresh.
+        """
+        if target_mode not in ("pro", "auto"):
+            raise XBarError(
+                ErrorCode.E_SCHEMA,
+                f"Invalid mode '{target_mode}'. Expected 'pro' or 'auto'.",
+                exit_code=ExitCode.VALIDATION_ERROR,
+            )
+        if self.state.last_machine_info is None:
+            await self.refresh_info(require_fresh=True)
+        if self.state.brew == BrewState.UNKNOWN and self.state.fault_code is None:
+            await self._settle_unknown_state_before_write()
+
+        self.state.assert_can_switch_mode()
+        if self.state.mode == target_mode:
+            return False
+
+        if self.state.brew == BrewState.IDLE:
+            await self._wait_for_session_settle()
+            self.state.assert_can_switch_mode()
+            if self.state.mode == target_mode:
+                return False
+
+        expected_act = (
+            spec.ACTIVITY_PRO_HOME_CODE if target_mode == "pro" else spec.ACTIVITY_AUTO_HOME_CODE
+        )
+        prev_mode_seq = self._pro_home_seq if target_mode == "pro" else self._auto_home_seq
+        await self._send_and_await_ack(
+            xbloom_adapter.build_mode_frame(target_mode),
+            expected_opcode=spec.CMD_MODE_TYPE,
+            allowed_opcodes=frozenset({spec.CMD_MODE_TYPE}),
+            operation=f"switch_{target_mode}",
+            max_attempts=1 if self.transport.simulated else 2,
+            pre_retry_check=self.state.assert_can_switch_mode,
+        )
+
+        if not self.transport.simulated:
+            cur_seq = (
+                (lambda: self._pro_home_seq)
+                if target_mode == "pro"
+                else (lambda: self._auto_home_seq)
+            )
+            if cur_seq() <= prev_mode_seq:
+                wait_s = min(1.5, max(0.2, self.command_timeout_s))
+                with contextlib.suppress(TimeoutError):
+                    async with asyncio.timeout(wait_s), self._activity_cond:
+                        await self._activity_cond.wait_for(lambda: cur_seq() > prev_mode_seq)
+            if (
+                cur_seq() > prev_mode_seq
+                and self.state.activity == expected_act
+                and self.state.fault_code is None
+            ):
+                await asyncio.sleep(0.15)
+                if self.state.activity == expected_act and self.state.fault_code is None:
+                    self.state.mode = target_mode
+                    self.state.ui_state = expected_act
+                    if self.state.brew in (BrewState.UNKNOWN, BrewState.COMPLETED):
+                        self.state.brew = BrewState.IDLE
+                    return True
+            # Fallback if 8023 didn't arrive cleanly within 1.5s: confirm via fresh 40521 MachineInfo
+            await self.refresh_info(require_fresh=True)
+            if target_mode == "pro":
+                await self._wait_quiet_after_handshake(1.5)
+        elif self.state.mode != target_mode:
+            await self.refresh_info(require_fresh=True)
+
+        if self.state.mode != target_mode:
+            err_code = (
+                ErrorCode.E_DEVICE_NOT_PRO_MODE
+                if target_mode == "pro"
+                else ErrorCode.E_DEVICE_REFUSED
+            )
+            raise XBarError(
+                err_code,
+                f"Failed to confirm switch into '{target_mode}' mode (current mode={self.state.mode!r}).",
+                exit_code=ExitCode.DEVICE_REFUSED,
+                details={"target_mode": target_mode, "current_mode": self.state.mode},
+            )
+        return True
+
+    async def restore_mode_after_brew(self, target_mode: Literal["pro", "auto"]) -> dict[str, Any]:
+        """Switch mode back after a completed brew (e.g. Pro -> Auto/Preset).
+
+        Tries 11511 directly first; if firmware briefly holds a post-brew screen before returning
+        to home, waits up to 3s for an idle 8023 transition and retries once.
+        """
+        if self.state.mode == target_mode:
+            return {
+                "switched": False,
+                "mode": target_mode,
+                "ui_state": self.state.ui_state,
+            }
+        try:
+            switched = await self.set_mode(target_mode)
+            return {
+                "switched": switched,
+                "mode": self.state.mode,
+                "ui_state": self.state.ui_state,
+            }
+        except XBarError as exc:
+            if (
+                self.transport.simulated
+                or not self.transport.is_connected
+                or exc.code
+                not in (
+                    ErrorCode.E_COMMAND_TIMEOUT,
+                    ErrorCode.E_DEVICE_REFUSED,
+                    ErrorCode.E_DEVICE_BUSY,
+                )
+            ):
+                raise
+            prev_idle = self._idle_activity_seq
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(3.0), self._activity_cond:
+                    await self._activity_cond.wait_for(lambda: self._idle_activity_seq > prev_idle)
+            switched = await self.set_mode(target_mode)
+            return {
+                "switched": switched,
+                "mode": self.state.mode,
+                "ui_state": self.state.ui_state,
+            }
+
     async def ensure_pro_mode(self, *, auto_switch: bool = False) -> None:
         self.state.assert_can_switch_mode()
         if self.state.mode == "pro":
@@ -435,23 +620,7 @@ class DeviceSession:
                 exit_code=ExitCode.DEVICE_REFUSED,
                 hint="Switch xBloom Studio to Pro mode, or pass --auto-switch-pro.",
             )
-        await self._wait_for_session_settle()
-        await self._send_and_await_ack(
-            xbloom_adapter.build_mode_frame("pro"),
-            expected_opcode=spec.CMD_MODE_TYPE,
-            allowed_opcodes=frozenset({spec.CMD_MODE_TYPE}),
-            operation="switch_pro",
-            max_attempts=1 if self.transport.simulated else 2,
-            pre_retry_check=self.state.assert_can_switch_mode,
-        )
-        await self.refresh_info(require_fresh=True)
-        await self._wait_quiet_after_handshake(1.5)
-        if self.state.mode != "pro":
-            raise XBarError(
-                ErrorCode.E_DEVICE_NOT_PRO_MODE,
-                "Failed to confirm switch into Pro mode.",
-                exit_code=ExitCode.DEVICE_REFUSED,
-            )
+        await self.set_mode("pro")
 
     async def unload_recipe(self) -> bool:
         """Send 8017 (CMD_QUIT_RECIPE) and on real BLE confirm return to home screen (1/65)."""
@@ -727,81 +896,116 @@ class DeviceSession:
         ] = "not_applicable"
 
         if not self.transport.simulated:
-            # Layer 1 (real BLE): wait up to 1.2s for 8023=31 (observed ~415ms after 8001 ACK),
-            # then fetch fresh 40521 MachineInfo to confirm ui_state=31.
+            # Layer 1 (real BLE): wait up to 1.2s for 8023=31 (observed ~420ms after 8001 ACK).
+            # When 8023=31 is STILL the live state after a 0.15s settle margin, confirm armed
+            # without sending a redundant 8100 refresh right before 8002. If activity drifted
+            # (e.g. 31 -> 1 user exit or fault), fall back to fresh 40521 verification!
             if self._held_31_seq <= prev_held_seq:
                 with contextlib.suppress(TimeoutError):
                     async with asyncio.timeout(1.2), self._activity_cond:
                         await self._activity_cond.wait_for(
                             lambda: self._held_31_seq > prev_held_seq
                         )
-            try:
-                fresh_snap = await self.refresh_info(require_fresh=True)
-            except XBarError as exc:
-                self.state.brew = BrewState.REJECTED
-                unloaded = await self.unload_recipe() if recipe_frame_acked else False
-                raise XBarError(
-                    exc.code,
-                    f"{exc.message} Post-load status could not be confirmed; DO NOT START BREW!",
-                    exit_code=exc.exit_code,
-                    hint="Verify machine state on physical display before touching the dial.",
-                    details={
-                        **exc.details,
-                        "expected_grind": recipe.grinder.size if recipe.grinder.enabled else None,
-                        "readback_status": "unavailable",
-                        "machine_may_be_armed": not unloaded,
-                        "unload_acked": unloaded,
-                    },
-                ) from exc
-
-            armed_confirmed = (
-                fresh_snap.ui_state == spec.ACTIVITY_HELD_CODE
-                or self.state.brew == BrewState.BREWING
+            need_grind_info = bool(
+                verify_grind_readback
+                and recipe.grinder.enabled
+                and recipe.grinder.size is not None
+                and pre_load_grind is None
             )
-            if not armed_confirmed:
-                self.state.brew = BrewState.REJECTED
-                unloaded = await self.unload_recipe() if recipe_frame_acked else False
-                raise XBarError(
-                    ErrorCode.E_DEVICE_REFUSED,
-                    (
-                        f"Recipe frame {recipe_opcode} ACKed, but machine did not enter armed state "
-                        f"(ui_state={fresh_snap.ui_state}). DO NOT START BREW!"
-                    ),
-                    exit_code=ExitCode.DEVICE_REFUSED,
-                    hint="Inspect xBloom Studio display and retry load.",
-                    details={
-                        "recipe_opcode": recipe_opcode,
-                        "ui_state": fresh_snap.ui_state,
-                        "machine_may_be_armed": not unloaded,
-                        "unload_acked": unloaded,
-                    },
+            fast_armed_confirmed = False
+            if self._held_31_seq > prev_held_seq and not need_grind_info:
+                await asyncio.sleep(0.15)
+                fast_armed_confirmed = (
+                    self.state.activity == spec.ACTIVITY_HELD_CODE
+                    and self.state.held_31_seen
+                    and self.state.fault_code is None
+                    and self.state.brew == BrewState.LOADING
                 )
-
-            # Layer 2 (real BLE): 40521 byte 37 reflects physical burr position until brew starts;
-            # LED screen displays target grind|ratio|▶ immediately while firmware rejects bad commit gates (0x400000).
-            if verify_grind_readback and recipe.grinder.enabled and recipe.grinder.size is not None:
-                readback_grind = fresh_snap.grind_size_current
-                if readback_grind is None:
+            if fast_armed_confirmed:
+                self.state.ui_state = spec.ACTIVITY_HELD_CODE
+                if (
+                    verify_grind_readback
+                    and recipe.grinder.enabled
+                    and recipe.grinder.size is not None
+                ):
+                    readback_grind = pre_load_grind
+                    readback_status = (
+                        "inconclusive" if readback_grind == recipe.grinder.size else "deferred"
+                    )
+            else:
+                try:
+                    fresh_snap = await self.refresh_info(require_fresh=True)
+                except XBarError as exc:
                     self.state.brew = BrewState.REJECTED
                     unloaded = await self.unload_recipe() if recipe_frame_acked else False
                     raise XBarError(
-                        ErrorCode.E_MACHINE_INFO_INVALID,
-                        "Fresh MachineInfo lacks grind_size_current byte; cannot verify machine status.",
-                        exit_code=ExitCode.STATE_UNKNOWN,
-                        hint="Inspect the grind setting directly on xBloom Studio before starting.",
+                        exc.code,
+                        f"{exc.message} Post-load status could not be confirmed; DO NOT START BREW!",
+                        exit_code=exc.exit_code,
+                        hint="Verify machine state on physical display before touching the dial.",
                         details={
-                            "expected_grind": recipe.grinder.size,
+                            **exc.details,
+                            "expected_grind": recipe.grinder.size
+                            if recipe.grinder.enabled
+                            else None,
                             "readback_status": "unavailable",
                             "machine_may_be_armed": not unloaded,
                             "unload_acked": unloaded,
                         },
+                    ) from exc
+
+                armed_confirmed = (
+                    fresh_snap.ui_state == spec.ACTIVITY_HELD_CODE
+                    or self.state.brew == BrewState.BREWING
+                )
+                if not armed_confirmed:
+                    self.state.brew = BrewState.REJECTED
+                    unloaded = await self.unload_recipe() if recipe_frame_acked else False
+                    raise XBarError(
+                        ErrorCode.E_DEVICE_REFUSED,
+                        (
+                            f"Recipe frame {recipe_opcode} ACKed, but machine did not enter armed state "
+                            f"(ui_state={fresh_snap.ui_state}). DO NOT START BREW!"
+                        ),
+                        exit_code=ExitCode.DEVICE_REFUSED,
+                        hint="Inspect xBloom Studio display and retry load.",
+                        details={
+                            "recipe_opcode": recipe_opcode,
+                            "ui_state": fresh_snap.ui_state,
+                            "machine_may_be_armed": not unloaded,
+                            "unload_acked": unloaded,
+                        },
                     )
-                if readback_grind == recipe.grinder.size:
-                    readback_status = (
-                        "verified" if pre_load_grind != recipe.grinder.size else "inconclusive"
-                    )
-                else:
-                    readback_status = "deferred"
+
+                # Layer 2 (real BLE): 40521 byte 37 reflects physical burr position until brew starts;
+                # LED screen displays target grind|ratio|▶ immediately while firmware rejects bad commit gates (0x400000).
+                if (
+                    verify_grind_readback
+                    and recipe.grinder.enabled
+                    and recipe.grinder.size is not None
+                ):
+                    readback_grind = fresh_snap.grind_size_current
+                    if readback_grind is None:
+                        self.state.brew = BrewState.REJECTED
+                        unloaded = await self.unload_recipe() if recipe_frame_acked else False
+                        raise XBarError(
+                            ErrorCode.E_MACHINE_INFO_INVALID,
+                            "Fresh MachineInfo lacks grind_size_current byte; cannot verify machine status.",
+                            exit_code=ExitCode.STATE_UNKNOWN,
+                            hint="Inspect the grind setting directly on xBloom Studio before starting.",
+                            details={
+                                "expected_grind": recipe.grinder.size,
+                                "readback_status": "unavailable",
+                                "machine_may_be_armed": not unloaded,
+                                "unload_acked": unloaded,
+                            },
+                        )
+                    if readback_grind == recipe.grinder.size:
+                        readback_status = (
+                            "verified" if pre_load_grind != recipe.grinder.size else "inconclusive"
+                        )
+                    else:
+                        readback_status = "deferred"
         elif verify_grind_readback and recipe.grinder.enabled and recipe.grinder.size is not None:
             # Simulated / replay transport strict grind readback check
             try:
@@ -861,6 +1065,20 @@ class DeviceSession:
                 )
             readback_status = "verified"
 
+        if self.state.fault_code is not None:
+            self.state.brew = BrewState.REJECTED
+            unloaded = await self.unload_recipe() if recipe_frame_acked else False
+            raise XBarError(
+                ErrorCode.E_DEVICE_FAULT,
+                f"Device reported fault {self.state.fault_code} during recipe load; refusing armed confirmation.",
+                exit_code=ExitCode.DEVICE_REFUSED,
+                details={
+                    "fault_code": self.state.fault_code,
+                    "unload_acked": unloaded,
+                    "machine_may_be_armed": not unloaded,
+                },
+            )
+
         # Only promote LOADING -> ARMED if live events did not already advance brew state
         if self.state.brew == BrewState.LOADING:
             self.state.brew = BrewState.ARMED
@@ -911,33 +1129,23 @@ class DeviceSession:
             },
         )
 
-    async def execute_armed_recipe(self, *, stop_file: Path | None = None) -> ExecuteOutcome:
-        """Emit CMD_EXECUTE (8002) for a recipe armed in THIS session.
+    async def _assert_ready_to_execute(self, stop_file: Path | None) -> None:
+        """Re-verify every safety gate immediately before writing CMD_EXECUTE (8002).
 
-        Only reachable from opt-in `brew start` after `allow_remote_start=true` gate.
-        Checks ``stop_file``, water, faults, and scale anti-evidence immediately before 8002,
-        unloads via 8017 if aborted before start, and never blindly resends 8002 on timeout.
+        Must be called with ZERO subsequent ``await asyncio.sleep`` before writing 8002.
         """
-        if self.state.brew != BrewState.ARMED:
-            raise XBarError(
-                ErrorCode.E_SAFETY_POLICY,
-                f"Cannot execute brew: machine must be ARMED in this session, got {self.state.brew.value}.",
-                exit_code=ExitCode.SAFETY_REJECTED,
-            )
         if stop_file is not None and stop_file.exists():
             await self._abort_armed_before_execute(stop_file)
-        if self.state.water_enough is False:
-            self.state.brew = BrewState.REJECTED
-            unloaded = await self.unload_recipe()
+        if self.state.brew in (BrewState.BREWING, BrewState.PAUSED):
             raise XBarError(
-                ErrorCode.E_DEVICE_LOW_WATER,
-                "Refusing to start brew: machine reports insufficient water.",
-                exit_code=ExitCode.DEVICE_REFUSED,
-                hint="Refill the xBloom Studio water tank before retrying.",
+                ErrorCode.E_SAFETY_POLICY,
+                f"Cannot execute brew: machine already transitioned to {self.state.brew.value}.",
+                exit_code=ExitCode.SAFETY_REJECTED,
                 details={
-                    "unload_acked": unloaded,
-                    "machine_may_be_armed": not unloaded,
-                    "brew_may_be_running": False,
+                    "brew_state": self.state.brew.value,
+                    "ui_state": self.state.ui_state,
+                    "activity": self.state.activity,
+                    "brew_may_be_running": True,
                 },
             )
         if self.state.fault_code is not None:
@@ -949,6 +1157,20 @@ class DeviceSession:
                 exit_code=ExitCode.DEVICE_REFUSED,
                 details={
                     "fault_code": self.state.fault_code,
+                    "unload_acked": unloaded,
+                    "machine_may_be_armed": not unloaded,
+                    "brew_may_be_running": False,
+                },
+            )
+        if self.state.water_enough is False:
+            self.state.brew = BrewState.REJECTED
+            unloaded = await self.unload_recipe()
+            raise XBarError(
+                ErrorCode.E_DEVICE_LOW_WATER,
+                "Refusing to start brew: machine reports insufficient water.",
+                exit_code=ExitCode.DEVICE_REFUSED,
+                hint="Refill the xBloom Studio water tank before retrying.",
+                details={
                     "unload_acked": unloaded,
                     "machine_may_be_armed": not unloaded,
                     "brew_may_be_running": False,
@@ -972,6 +1194,67 @@ class DeviceSession:
                     "brew_may_be_running": False,
                 },
             )
+        if self.state.brew != BrewState.ARMED:
+            raise XBarError(
+                ErrorCode.E_SAFETY_POLICY,
+                f"Cannot execute brew: machine must be ARMED in this session, got {self.state.brew.value}.",
+                exit_code=ExitCode.SAFETY_REJECTED,
+                details={
+                    "brew_state": self.state.brew.value,
+                    "ui_state": self.state.ui_state,
+                    "activity": self.state.activity,
+                    "brew_may_be_running": self.state.brew in (BrewState.BREWING, BrewState.PAUSED),
+                },
+            )
+        if not self.transport.simulated and (
+            self.state.ui_state != spec.ACTIVITY_HELD_CODE
+            or self._last_armed_31_tick <= self._last_left_armed_tick
+        ):
+            self.state.brew = BrewState.REJECTED
+            unloaded = await self.unload_recipe()
+            raise XBarError(
+                ErrorCode.E_SAFETY_POLICY,
+                (
+                    "Refusing to send 8002: machine is no longer on the armed screen "
+                    f"(ui_state={self.state.ui_state}, activity={self.state.activity})."
+                ),
+                exit_code=ExitCode.SAFETY_REJECTED,
+                hint="Verify xBloom Studio display before retrying.",
+                details={
+                    "ui_state": self.state.ui_state,
+                    "activity": self.state.activity,
+                    "unload_acked": unloaded,
+                    "machine_may_be_armed": not unloaded,
+                    "brew_may_be_running": False,
+                },
+            )
+
+    async def execute_armed_recipe(self, *, stop_file: Path | None = None) -> ExecuteOutcome:
+        """Emit CMD_EXECUTE (8002) for a recipe armed in THIS session.
+
+        Only reachable from opt-in `brew start` after `allow_remote_start=true` gate.
+        Waits any remaining post-handshake quiet gap FIRST, then checks ``stop_file``,
+        ARMED/ui_state=31, water, faults, and scale anti-evidence immediately before 8002
+        with zero intervening sleep. Never blindly resends 8002 on timeout.
+        """
+        if self.state.brew != BrewState.ARMED:
+            raise XBarError(
+                ErrorCode.E_SAFETY_POLICY,
+                f"Cannot execute brew: machine must be ARMED in this session, got {self.state.brew.value}.",
+                exit_code=ExitCode.SAFETY_REJECTED,
+                details={
+                    "brew_state": self.state.brew.value,
+                    "ui_state": self.state.ui_state,
+                    "activity": self.state.activity,
+                    "brew_may_be_running": self.state.brew in (BrewState.BREWING, BrewState.PAUSED),
+                },
+            )
+        if stop_file is not None and stop_file.exists():
+            await self._abort_armed_before_execute(stop_file)
+
+        # Wait any remaining post-8100 quiet gap BEFORE final checks (0ms on normal 8023=31 path)
+        await self._wait_quiet_after_handshake(1.5)
+        await self._assert_ready_to_execute(stop_file)
 
         execute_frame = xbloom_adapter.build_execute_frame()
         prev_start_seq = self._brew_start_seq
@@ -1016,8 +1299,18 @@ class DeviceSession:
                     if stop_file is not None and stop_file.exists():
                         await self._abort_armed_before_execute(stop_file)
                     await self._wait_quiet_after_handshake(1.5)
-                    if stop_file is not None and stop_file.exists():
-                        await self._abort_armed_before_execute(stop_file)
+                    if (
+                        self._brew_start_seq > prev_start_seq
+                        or self.state.brew == BrewState.BREWING
+                    ):
+                        self.state.brew = BrewState.BREWING
+                        return ExecuteOutcome(
+                            opcode_sent=spec.CMD_EXECUTE,
+                            state=self.state.brew,
+                            confirmed_running=True,
+                            acknowledged=False,
+                        )
+                    await self._assert_ready_to_execute(stop_file)
                     try:
                         await self._send_and_await_ack(
                             execute_frame,
@@ -1062,6 +1355,8 @@ class DeviceSession:
                     ) from exc
             elif exc.code == ErrorCode.E_DEVICE_REFUSED:
                 unloaded = await self.unload_recipe()
+                if unloaded:
+                    self.state.brew = BrewState.REJECTED
                 raise XBarError(
                     exc.code,
                     exc.message,
@@ -1542,6 +1837,7 @@ class DeviceSession:
         operation: str,
         max_attempts: int = 1,
         pre_retry_check: Callable[[], None] | None = None,
+        timeout_s: float | None = None,
     ) -> bytes:
         # Final byte-level safety firewall immediately before transport.write
         inspector.assert_safe_frames(
@@ -1551,6 +1847,7 @@ class DeviceSession:
         )
 
         attempts = max(1, max_attempts)
+        eff_timeout = self.command_timeout_s if timeout_s is None else timeout_s
         reply: bytes | None = None
         async with self._cmd_lock:
             loop = asyncio.get_running_loop()
@@ -1565,7 +1862,7 @@ class DeviceSession:
                         if pre_retry_check is not None:
                             pre_retry_check()
                     try:
-                        async with asyncio.timeout(self.command_timeout_s):
+                        async with asyncio.timeout(eff_timeout):
                             if self.trace_recorder is not None:
                                 self.trace_recorder.record("tx", frame, characteristic="FFE1")
                             await self.transport.write(frame, response=False)
@@ -1686,21 +1983,36 @@ class DeviceSession:
                 ui_state=int(ev["ui_state"]) if ev.get("ui_state") is not None else None,
             )
             self.state.apply_machine_info(snap)
+            if snap.ui_state == spec.ACTIVITY_HELD_CODE:
+                self._event_clock += 1
+                self._last_armed_31_tick = self._event_clock
+            elif snap.ui_state is not None and snap.ui_state not in spec.ACTIVITY_WAKE_CODES:
+                self._event_clock += 1
+                self._last_left_armed_tick = self._event_clock
             self._notify_info_waiters()
         elif cmd == spec.NOTIFY_LACK_OF_WATER and "water_enough" in ev:
             self.state.water_enough = bool(ev["water_enough"])
         elif cmd == spec.NOTIFY_MACHINE_ACTIVITY and "activity" in ev:
             act = int(ev["activity"])
             self.state.apply_activity(act)
-            if act in spec.ACTIVITY_IDLE_CODES:
-                self._idle_activity_seq += 1
-                self._notify_activity_waiters()
-            elif act == spec.ACTIVITY_HELD_CODE:
+            if act == spec.ACTIVITY_HELD_CODE:
+                self._event_clock += 1
+                self._last_armed_31_tick = self._event_clock
                 self._held_31_seq += 1
                 self._notify_activity_waiters()
-            elif act in spec.ACTIVITY_BUSY_CODES:
-                self._brew_start_seq += 1
-                self._notify_activity_waiters()
+            elif act not in spec.ACTIVITY_WAKE_CODES:
+                self._event_clock += 1
+                self._last_left_armed_tick = self._event_clock
+                if act in spec.ACTIVITY_IDLE_CODES:
+                    self._idle_activity_seq += 1
+                    if act == spec.ACTIVITY_PRO_HOME_CODE:
+                        self._pro_home_seq += 1
+                    elif act == spec.ACTIVITY_AUTO_HOME_CODE:
+                        self._auto_home_seq += 1
+                    self._notify_activity_waiters()
+                elif act in spec.ACTIVITY_BUSY_CODES:
+                    self._brew_start_seq += 1
+                    self._notify_activity_waiters()
         elif cmd in (40502, spec.NOTIFY_BLOOM):
             if self.state.brew not in (BrewState.COMPLETED, BrewState.ABORTED, BrewState.REJECTED):
                 self.state.brew = BrewState.BREWING

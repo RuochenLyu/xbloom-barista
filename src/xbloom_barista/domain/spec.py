@@ -99,7 +99,12 @@ NOTIFY_EXTRA_RESUMED_OPCODES: frozenset[int] = frozenset({9011})
 NOTIFY_FAULT_OPCODES: frozenset[int] = frozenset({8203, 8204, 40517})
 
 # 8023 machine activity codes confirmed on J15 V12.0D.500 & upstream xbloom-py
-ACTIVITY_IDLE_CODES: frozenset[int] = frozenset({0, 1, 65})  # 0=init, 1=pro home, 65=auto home
+ACTIVITY_PRO_HOME_CODE: int = 1
+ACTIVITY_AUTO_HOME_CODE: int = 65
+ACTIVITY_SLEEP_CODE: int = 10  # 0x0a: dimmed/sleeping screen seen on cold wake in Auto mode
+ACTIVITY_IDLE_CODES: frozenset[int] = frozenset(
+    {0, ACTIVITY_PRO_HOME_CODE, ACTIVITY_AUTO_HOME_CODE}
+)  # 0=init, 1=pro home, 65=auto home
 ACTIVITY_WAKE_CODES: frozenset[int] = frozenset({4, 5, 29})  # 4/5=scale settle, 29=BLE session wake
 ACTIVITY_HELD_CODE: int = 31  # 0x1f: recipe armed waiting for knob OR mid-brew pause
 ACTIVITY_BUSY_CODES: frozenset[int] = frozenset({16, 30, 34, 35, 36})
@@ -227,13 +232,14 @@ SLOT_INDEX: dict[str, int] = {"A": 0, "B": 1, "C": 2}
 HARDWARE_CAPABILITIES: dict[str, dict[str, object]] = {
     "ble_handshake_8100": {"verified_on_hardware": True, "stage": "H1"},
     "pro_mode_detection": {"verified_on_hardware": True, "stage": "H2"},
+    "mode_switch_11511": {"verified_on_hardware": True, "stage": "H2"},
     "load_only_with_grinder_8001": {"verified_on_hardware": True, "stage": "H3"},
     "grind_commit_gate_aba": {"verified_on_hardware": False, "stage": "H4"},
     "live_brew_telemetry_watch": {"verified_on_hardware": True, "stage": "H5"},
     "load_no_grind_8004": {"verified_on_hardware": True, "stage": "H6"},
     "chunked_pour_over_127ml": {"verified_on_hardware": False, "stage": "H6"},
     "preset_three_slot_sync_11510": {"verified_on_hardware": False, "stage": "H6"},
-    "remote_software_start_8002": {"verified_on_hardware": False, "stage": "opt-in"},
+    "remote_software_start_8002": {"verified_on_hardware": True, "stage": "opt-in"},
 }
 
 

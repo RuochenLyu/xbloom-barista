@@ -45,6 +45,7 @@ async def test_mcp_safety_boundary_opt_in_brew_start_and_tools_cleanly(
     assert "raw_ble_write" not in tool_names
     assert {
         "doctor",
+        "device_set_mode",
         "brew_load",
         "brew_start",
         "brew_result",
@@ -129,3 +130,51 @@ async def test_mcp_safety_boundary_opt_in_brew_start_and_tools_cleanly(
     stopped = _extract_tool_json(await server.call_tool("brew_stop", {"transport": "sim"}))
     assert stopped["ok"] is True
     assert stopped["data"]["cancelled"] is True
+
+    # 7. device_set_mode + single-shot brew_start(bean_yaml=...) warnings & iced gate
+    mode_res = _extract_tool_json(
+        await server.call_tool("device_set_mode", {"mode": "auto", "transport": "sim"})
+    )
+    assert mode_res["ok"] is True
+    assert mode_res["data"]["mode"] == "auto"
+    assert mode_res["data"]["switched"] is True
+
+    bean_with_warns = (
+        "name: MCP 单次直冲豆\norigin: 巴拿马\nvarietal: 瑰夏\nvariety: 波旁\n"
+        "process: 水洗\nroast_level: light\nunknown_col: ignored\n"
+    )
+    iced_denied = _extract_tool_json(
+        await server.call_tool(
+            "brew_start",
+            {"bean_yaml": bean_with_warns, "iced": True, "transport": "sim"},
+        )
+    )
+    assert iced_denied["ok"] is False
+    assert iced_denied["error"]["code"] == "E_SAFETY_POLICY"
+    assert iced_denied["error"]["details"]["requires_ice_confirmation"] is True
+
+    bad_combo = _extract_tool_json(
+        await server.call_tool(
+            "brew_start",
+            {"recipe_yaml": sample_yaml, "dose_g": 18, "transport": "sim"},
+        )
+    )
+    assert bad_combo["ok"] is False
+    assert bad_combo["error"]["code"] == "E_SCHEMA"
+
+    one_shot = _extract_tool_json(
+        await server.call_tool(
+            "brew_start",
+            {
+                "bean_yaml": bean_with_warns,
+                "dose_g": 16,
+                "goal": "sweet",
+                "transport": "sim",
+            },
+        )
+    )
+    assert one_shot["ok"] is True
+    assert one_shot["data"]["brew_started"] is True
+    assert {"W_BEAN_ALIAS_CONFLICT", "W_BEAN_UNKNOWN_FIELDS_IGNORED"} <= {
+        w["code"] for w in one_shot["warnings"]
+    }

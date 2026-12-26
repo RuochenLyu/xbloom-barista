@@ -17,6 +17,7 @@ from .i18n import DEFAULT_LANGUAGE, Language, resolve_lang
 
 TransportKind = Literal["sim", "ble", "replay"]
 WaterSource = Literal["tank", "plumbed", "unknown"]
+PostBrewMode = Literal["keep", "restore", "auto", "pro"]
 
 _KB_MARKER_REL = Path("schemas") / "recipe.schema.json"
 
@@ -34,6 +35,8 @@ class AppConfig:
     device_address: str | None = None
     command_timeout_s: float = 3.0
     allow_remote_start: bool = False
+    auto_switch_pro: bool = False
+    post_brew_mode: PostBrewMode = "keep"
 
     @property
     def config_file(self) -> Path:
@@ -254,6 +257,27 @@ def load_config(home_override: str | Path | None = None) -> AppConfig:
             hint="Set `allow_remote_start = true` or `false` in config.toml.",
         )
 
+    raw_auto_pro = raw.get("auto_switch_pro", False)
+    if not isinstance(raw_auto_pro, bool):
+        raise XBarError(
+            ErrorCode.E_CONFIG,
+            f"Invalid config value for 'auto_switch_pro': expected a boolean (true/false), got {raw_auto_pro!r}.",
+            exit_code=ExitCode.STORAGE_OR_CONFIG_ERROR,
+            path="auto_switch_pro",
+            hint="Set `auto_switch_pro = true` or `false` in config.toml.",
+        )
+
+    raw_post_mode = raw.get("post_brew_mode", "keep")
+    post_brew_mode = str(raw_post_mode).strip().lower() if isinstance(raw_post_mode, str) else ""
+    if post_brew_mode not in ("keep", "restore", "auto", "pro"):
+        raise XBarError(
+            ErrorCode.E_CONFIG,
+            f"Invalid config value for 'post_brew_mode': {raw_post_mode!r}. Expected one of: keep, restore, auto, pro.",
+            exit_code=ExitCode.STORAGE_OR_CONFIG_ERROR,
+            path="post_brew_mode",
+            hint='Set `post_brew_mode = "auto"`, `"restore"`, `"pro"`, or `"keep"` in config.toml.',
+        )
+
     language = resolve_lang(config_lang=raw.get("language"))
 
     return AppConfig(
@@ -270,6 +294,8 @@ def load_config(home_override: str | Path | None = None) -> AppConfig:
         ),
         command_timeout_s=timeout_val,
         allow_remote_start=raw_remote,
+        auto_switch_pro=raw_auto_pro,
+        post_brew_mode=post_brew_mode,  # type: ignore[arg-type]
     )
 
 

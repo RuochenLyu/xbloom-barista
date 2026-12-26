@@ -45,10 +45,11 @@ Every command supports `--json` (emitting a single `schema_version: "1.0"` JSON 
 |---|---|
 | `xbar device scan [--transport sim\|ble]` | Discover nearby xBloom Studio peripherals |
 | `xbar device info / status [--transport sim\|ble]` | Handshake (`8100`) and read firmware version, mode (`pro`/`auto`), water status/source, and current grind |
+| `xbar device mode <pro\|auto> [--transport sim\|ble]` | Switch between Pro mode and Preset (`auto`) mode via `11511` (equivalent to triple-pressing the middle dial; verified on V12.0D.500) |
 | `xbar device watch --duration N [--record-trace file.jsonl]` | Read-only live telemetry capture with optional JSONL trace recording |
 | `xbar brew plan <file\|->` | Dry-run the arm-only frame plan (`[8100, 8102, 8104, 8001/8004]`) |
-| `xbar brew load <file\|-> [--transport sim\|ble] [--auto-switch-pro] [--watch N]` | **Arm-only recipe load** (never emits start), verifies arm/grind status, optionally watches live brew completion |
-| `xbar brew start <file\|-> [--auto-switch-pro] [--card-copy "..."] [--background/--foreground] [--again]` | **Opt-in remote brew start (`8002`)**: requires `allow_remote_start = true`; defaults to detached background worker on BLE (returns `brew_id` immediately), with 15-min dedup and automatic card generation |
+| `xbar brew load <file\|-> [--transport sim\|ble] [--auto-switch-pro] [--post-brew-mode ...] [--watch N]` | **Arm-only recipe load** (never emits start), verifies arm/grind status, optionally watches live brew completion, logs journal, and restores mode |
+| `xbar brew start [<file\|->] [--bean-file <file\|->] [--goal ...] [--dose N] [--iced --ice-ready] [--auto-switch-pro] [--post-brew-mode ...] [--card-copy "..."] [--background/--foreground] [--again]` | **Opt-in remote brew start (`8002`)**: requires `allow_remote_start = true`; accepts a recipe file or `--bean-file -` for single-shot match + brew, defaults to detached background worker on BLE, enforces 15-min dedup, generates cards, and optionally restores `post_brew_mode` |
 | `xbar brew result <brew_id> [--wait N] [--confirm-finished] [--card/--no-card]` | Query concise live progress or retrieve final `BrewSummary`, text card, and 1080×1080 SVG/PNG card; `--confirm-finished` resolves an `unknown` record after user visual confirmation |
 | `xbar brew stop` / `xbar brew cancel` | Unloads an armed recipe or sends stop during an active brew (**mid-brew stop is not yet verified on real hardware**; cut power in an emergency) |
 | `xbar preset plan <slots.yaml>` | Validate all 3 slots (`A/B/C`) and compute confirmation `plan_hash` |
@@ -82,8 +83,10 @@ default_dripper = "omni"           # "omni" | "other" | "xpod"
 preferred_ratio = 17.0             # Boosted inside roast-compatible candidates
 preferred_pours = 5                # Boosted inside roast-compatible candidates
 
-# Opt-in remote brew start (default false; enable locally only when desired)
+# Opt-in remote brew start & mode automation (disabled by default; enable locally when desired)
 allow_remote_start = false         # Required for `xbar brew start` / MCP `brew_start`
+auto_switch_pro = false            # Automatically switch from Preset (auto) to Pro before brewing
+post_brew_mode = "keep"            # Mode after brew finishes: "keep" | "restore" | "auto" | "pro"
 
 # Localization
 language = "en"                    # "zh" (default) | "en"
@@ -101,7 +104,7 @@ Environment variables:
 `xbar-mcp` supports both **`mcp 2.x` (`MCPServer`)** and **`mcp 1.x` (`FastMCP`)**. Every tool returns structured JSON (with both `error` and `errors[]` on failure) and **never** registers raw BLE write tools; `brew_load` stays strictly arm-only and `brew_start` is gated by `allow_remote_start = true` (rejected by default).
 
 ### Registered Tools
-- Environment & hardware: `doctor`, `device_status`, `brew_load` (strictly arm-only), `brew_start` (opt-in `allow_remote_start`), `brew_result` (progress & shareable card), `brew_stop` (active-watch stop signal / BLE cancel)
+- Environment & hardware: `doctor`, `device_status`, `device_set_mode`, `brew_load` (strictly arm-only), `brew_start` (opt-in `allow_remote_start`, supports single-shot `bean_yaml`), `brew_result` (progress & shareable card), `brew_stop` (active-watch stop signal / BLE cancel)
 - Offline validation: `recipe_validate`, `recipe_normalize`
 - Knowledge & community: `kb_search`, `kb_show`, `kb_list_recipes`, `community_search`, `community_get_recipe`
 - Beans & tasting loop: `bean_add`, `get_brew_context`, `journal_feedback`, `suggest_refinement`

@@ -18,9 +18,9 @@ import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
-from ..config import AppConfig, TransportKind, resolve_transport_name
+from ..config import AppConfig, PostBrewMode, TransportKind, resolve_transport_name
 from ..device.session import (
     DeviceSession,
     WatchSummary,
@@ -98,6 +98,8 @@ def run_doctor(
         "preferred_pours": config.preferred_pours,
         "language": eff_lang,
         "allow_remote_start": config.allow_remote_start,
+        "auto_switch_pro": config.auto_switch_pro,
+        "post_brew_mode": config.post_brew_mode,
         "extras": {
             "bleak": bleak_installed,
             "aiohttp": aiohttp_installed,
@@ -219,6 +221,121 @@ async def get_device_info(
             await session.close()
 
 
+def _resolve_post_brew_mode(
+    cli_value: str | None,
+    config: AppConfig,
+) -> PostBrewMode:
+    raw = config.post_brew_mode if cli_value is None else cli_value.strip().lower()
+    if raw not in ("keep", "restore", "auto", "pro"):
+        raise XBarError(
+            ErrorCode.E_CONFIG,
+            f"Invalid post_brew_mode '{cli_value}'. Expected one of: keep, restore, auto, pro.",
+            exit_code=ExitCode.VALIDATION_ERROR,
+            path="post_brew_mode",
+        )
+    return raw  # type: ignore[return-value]
+
+
+def _compute_target_post_mode(
+    policy: PostBrewMode,
+    initial_mode: str | None,
+) -> Literal["pro", "auto"] | None:
+    if policy == "keep":
+        return None
+    if policy == "auto":
+        return "auto"
+    if policy == "pro":
+        return "pro"
+    if policy == "restore":
+        if initial_mode == "auto":
+            return "auto"
+        if initial_mode == "pro":
+            return "pro"
+    return None
+
+
+async def _maybe_rollback_mode_after_error(
+    session: DeviceSession,
+    *,
+    initial_mode: str | None,
+    eff_post_mode: PostBrewMode,
+    exc: XBarError,
+) -> None:
+    """Best-effort restore Auto mode if we switched Auto->Pro before a confirmed non-starting failure."""
+    if initial_mode != "auto" or session.state.mode != "pro":
+        return
+    if (
+        eff_post_mode in ("auto", "restore")
+        and not exc.details.get("machine_may_be_armed")
+        and not exc.details.get("brew_may_be_running")
+        and session.transport.is_connected
+        and session.state.fault_code is None
+        and session.state.brew in (BrewState.IDLE, BrewState.REJECTED, BrewState.ABORTED)
+    ):
+        with contextlib.suppress(Exception):
+            async with asyncio.timeout(5.0):
+                await session.set_mode("auto")
+    if session.state.mode == "pro":
+        exc.details["mode_changed"] = "auto->pro"
+
+
+def _format_mode_switch_error(target_mode: str, exc: Exception) -> str:
+    if isinstance(exc, TimeoutError):
+        return f"Post-brew switch to '{target_mode}' mode timed out after 8s."
+    detail = str(exc).strip() or type(exc).__name__
+    return f"Post-brew switch to '{target_mode}' mode failed: {detail}"
+
+
+async def set_device_mode(
+    config: AppConfig,
+    target_mode: str,
+    *,
+    cli_transport: str | None = None,
+    address: str | None = None,
+    scenario: str | None = None,
+    record_trace: Path | None = None,
+) -> tuple[TransportKind, bool, dict[str, Any]]:
+    """Switch xBloom Studio operating mode between 'pro' and 'auto' (Preset) via 11511."""
+    norm_mode = target_mode.strip().lower()
+    if norm_mode not in ("pro", "auto"):
+        raise XBarError(
+            ErrorCode.E_SCHEMA,
+            f"Invalid mode '{target_mode}'. Expected 'pro' or 'auto'.",
+            exit_code=ExitCode.VALIDATION_ERROR,
+        )
+    kind = resolve_transport_name(cli_transport, config)
+    target_addr = address or config.device_address
+    transport = make_transport(kind, config=config, scenario=scenario)
+    recorder = TraceRecorder(record_trace) if record_trace else None
+    lock_path = resolve_lock_path(config.home_dir, kind, target_addr)
+    with device_mutex(lock_path):
+        session = DeviceSession(
+            transport,
+            command_timeout_s=config.command_timeout_s,
+            trace_recorder=recorder,
+        )
+        try:
+            dev = await session.connect_and_handshake(address=target_addr)
+            prev_mode = session.state.mode
+            switched = await session.set_mode(norm_mode)  # type: ignore[arg-type]
+            st = session.state
+            return (
+                kind,
+                transport.simulated,
+                {
+                    "device": {"name": dev.name, "address": dev.address, "rssi": dev.rssi},
+                    "previous_mode": prev_mode,
+                    "mode": st.mode,
+                    "switched": switched,
+                    "ui_state": st.ui_state,
+                    "brew_state": st.brew.value,
+                    "firmware_version": st.firmware_version,
+                },
+            )
+        finally:
+            await session.close()
+
+
 async def watch_device_events(
     config: AppConfig,
     *,
@@ -318,7 +435,8 @@ async def load_recipe_to_device(
     *,
     cli_transport: str | None = None,
     address: str | None = None,
-    auto_switch_pro: bool = False,
+    auto_switch_pro: bool | None = None,
+    post_brew_mode: str | None = None,
     watch_s: float = 0.0,
     scenario: str | None = None,
     replay_trace: Path | None = None,
@@ -334,6 +452,8 @@ async def load_recipe_to_device(
     """
     eff_lang = resolve_lang(lang, config.language)
     kind = resolve_transport_name(cli_transport, config)
+    eff_auto_switch = config.auto_switch_pro if auto_switch_pro is None else auto_switch_pro
+    eff_post_mode = _resolve_post_brew_mode(post_brew_mode, config)
     target_addr = address or config.device_address
     recipe, compiled, plan = compile_from_raw(raw_recipe, water_source=config.water_source)
     if plan.contains_start_opcode:
@@ -353,6 +473,10 @@ async def load_recipe_to_device(
     journal_saved = False
     store: JournalStore | None = None
     record: BrewRecord | None = None
+    initial_mode: str | None = None
+    final_mode: str | None = None
+    post_brew_mode_switched = False
+    post_brew_mode_note: str | None = None
 
     with device_mutex(lock_path):
         stop_file = resolve_stop_file(lock_path)
@@ -365,14 +489,34 @@ async def load_recipe_to_device(
         )
         try:
             await session.connect_and_handshake(address=target_addr)
-            outcome = await session.load_recipe(
-                recipe,
-                compiled,
-                plan=plan,
-                config_water_source=config.water_source,
-                auto_switch_pro=auto_switch_pro,
-                verify_grind_readback=True,
-            )
+            if session.state.last_machine_info is None or session.state.mode is None:
+                with contextlib.suppress(XBarError):
+                    await session.refresh_info(require_fresh=False)
+            initial_mode = session.state.mode
+            if eff_post_mode == "restore" and initial_mode is None:
+                post_warnings.append(
+                    {
+                        "code": "W_POST_BREW_MODE_UNKNOWN_INITIAL",
+                        "message": "Initial operating mode was unavailable at handshake; post_brew_mode='restore' cannot restore original mode.",
+                    }
+                )
+            try:
+                outcome = await session.load_recipe(
+                    recipe,
+                    compiled,
+                    plan=plan,
+                    config_water_source=config.water_source,
+                    auto_switch_pro=eff_auto_switch,
+                    verify_grind_readback=True,
+                )
+            except XBarError as load_exc:
+                await _maybe_rollback_mode_after_error(
+                    session,
+                    initial_mode=initial_mode,
+                    eff_post_mode=eff_post_mode,
+                    exc=load_exc,
+                )
+                raise
 
             # Immediately persist initial ARMED record BEFORE watch so Ctrl-C never loses the brew log
             if save_journal:
@@ -447,11 +591,47 @@ async def load_recipe_to_device(
                         }
                     )
 
-            # Snapshot final observed state BEFORE close() resets link/brew state
+            # Snapshot final observed state BEFORE post-brew mode switch & close()
             observed_state = session.state.brew
             final_ui_state = session.state.ui_state
             final_reported_water = session.state.reported_water_ml
             final_scale_g = session.state.last_scale_g
+            final_mode = session.state.mode
+
+            target_post_mode = _compute_target_post_mode(eff_post_mode, initial_mode)
+            if (
+                watch_s > 0
+                and target_post_mode is not None
+                and observed_state == BrewState.COMPLETED
+                and watch_summary.end_reason == "brew_completed"
+                and session.transport.is_connected
+                and session.state.fault_code is None
+                and session.state.mode != target_post_mode
+            ):
+                try:
+                    async with asyncio.timeout(8.0):
+                        mode_res = await session.restore_mode_after_brew(target_post_mode)
+                    post_brew_mode_switched = bool(mode_res.get("switched"))
+                    final_mode = session.state.mode
+                    final_ui_state = session.state.ui_state
+                except Exception as mode_exc:
+                    post_brew_mode_note = _format_mode_switch_error(target_post_mode, mode_exc)
+                    post_warnings.append(
+                        {"code": "W_POST_BREW_MODE_SWITCH_FAILED", "message": post_brew_mode_note}
+                    )
+            elif (
+                watch_s > 0
+                and eff_post_mode != "keep"
+                and initial_mode == "auto"
+                and final_mode == "pro"
+                and observed_state != BrewState.COMPLETED
+            ):
+                post_warnings.append(
+                    {
+                        "code": "W_MODE_LEFT_IN_PRO",
+                        "message": "Machine was switched from auto to pro before brew and remains in pro mode because brew did not finish normally.",
+                    }
+                )
         finally:
             await session.close()
             for cw in session.close_warnings:
@@ -468,6 +648,9 @@ async def load_recipe_to_device(
     if save_journal and store is not None and record is not None and brew_id is not None:
         try:
             record.execution.status = _brew_state_to_record_status(observed_state)
+            record.execution.initial_mode = initial_mode
+            record.execution.final_mode = final_mode
+            record.execution.post_brew_mode_note = post_brew_mode_note
             if final_reported_water is not None:
                 record.execution.reported_water_ml = final_reported_water
             if final_scale_g is not None:
@@ -516,6 +699,10 @@ async def load_recipe_to_device(
             "raw_scale_g": final_scale_g,
             "telemetry_event_count": len(watch_summary.events),
             "watch_end_reason": watch_summary.end_reason if watch_s > 0 else None,
+            "initial_mode": initial_mode,
+            "final_mode": final_mode,
+            "post_brew_mode": eff_post_mode,
+            "post_brew_mode_switched": post_brew_mode_switched,
             "warnings": post_warnings,
             "next_step": _next_step_message(
                 simulated=transport.simulated,
@@ -791,7 +978,8 @@ async def _run_brew_start_in_process(
     *,
     cli_transport: str | None = None,
     address: str | None = None,
-    auto_switch_pro: bool = False,
+    auto_switch_pro: bool | None = None,
+    post_brew_mode: str | None = None,
     watch_s: float = 0.0,
     scenario: str | None = None,
     replay_trace: Path | None = None,
@@ -808,6 +996,8 @@ async def _run_brew_start_in_process(
     _ensure_remote_start_allowed(config)
     eff_lang = resolve_lang(lang, config.language)
     kind = resolve_transport_name(cli_transport, config)
+    eff_auto_switch = config.auto_switch_pro if auto_switch_pro is None else auto_switch_pro
+    eff_post_mode = _resolve_post_brew_mode(post_brew_mode, config)
     target_addr = address or config.device_address
     recipe, compiled, plan = compile_from_raw(raw_recipe, water_source=config.water_source)
 
@@ -843,6 +1033,11 @@ async def _run_brew_start_in_process(
 
     record: BrewRecord | None = None
     journal_saved = False
+    card_info: dict[str, Any] | None = None
+    initial_mode: str | None = None
+    final_mode: str | None = None
+    post_brew_mode_switched = False
+    post_brew_mode_note: str | None = None
     eff_watch_s = watch_s if watch_s > 0 else float(recipe.estimated_brew_time_s + 120)
     if transport.simulated and watch_s <= 0:
         eff_watch_s = 1.5
@@ -860,14 +1055,34 @@ async def _run_brew_start_in_process(
         )
         try:
             await session.connect_and_handshake(address=target_addr)
-            outcome = await session.load_recipe(
-                recipe,
-                compiled,
-                plan=plan,
-                config_water_source=config.water_source,
-                auto_switch_pro=auto_switch_pro,
-                verify_grind_readback=True,
-            )
+            if session.state.last_machine_info is None or session.state.mode is None:
+                with contextlib.suppress(XBarError):
+                    await session.refresh_info(require_fresh=False)
+            initial_mode = session.state.mode
+            if eff_post_mode == "restore" and initial_mode is None:
+                post_warnings.append(
+                    {
+                        "code": "W_POST_BREW_MODE_UNKNOWN_INITIAL",
+                        "message": "Initial operating mode was unavailable at handshake; post_brew_mode='restore' cannot restore original mode.",
+                    }
+                )
+            try:
+                outcome = await session.load_recipe(
+                    recipe,
+                    compiled,
+                    plan=plan,
+                    config_water_source=config.water_source,
+                    auto_switch_pro=eff_auto_switch,
+                    verify_grind_readback=True,
+                )
+            except XBarError as load_exc:
+                await _maybe_rollback_mode_after_error(
+                    session,
+                    initial_mode=initial_mode,
+                    eff_post_mode=eff_post_mode,
+                    exc=load_exc,
+                )
+                raise
 
             if save_journal:
                 store.save_recipe(recipe, allow_overwrite=True)
@@ -904,6 +1119,7 @@ async def _run_brew_start_in_process(
                         start_command_sent=True,
                         start_mode="remote",
                         worker_pid=os.getpid(),
+                        initial_mode=initial_mode,
                     ),
                     card_copy=card_copy,
                 )
@@ -914,6 +1130,12 @@ async def _run_brew_start_in_process(
             try:
                 exec_outcome = await session.execute_armed_recipe(stop_file=stop_file)
             except XBarError as start_exc:
+                await _maybe_rollback_mode_after_error(
+                    session,
+                    initial_mode=initial_mode,
+                    eff_post_mode=eff_post_mode,
+                    exc=start_exc,
+                )
                 if save_journal and record is not None:
                     definite_non_start = not start_exc.details.get(
                         "brew_may_be_running"
@@ -931,6 +1153,7 @@ async def _run_brew_start_in_process(
                     else:
                         record.execution.start_command_sent = True
                         record.execution.status = "unknown"
+                    record.execution.final_mode = session.state.mode
                     record.execution.worker_pid = None
                     record.execution.error_message = start_exc.message
                     store.save_brew(record)
@@ -960,6 +1183,8 @@ async def _run_brew_start_in_process(
                 "confirmed_running": exec_outcome.confirmed_running,
                 "brew_started": True,
                 "background_watching": on_started is not None,
+                "initial_mode": initial_mode,
+                "post_brew_mode": eff_post_mode,
                 "warnings": list(post_warnings),
                 "next_step": t(
                     "brew.start.next_step_sim"
@@ -1021,59 +1246,106 @@ async def _run_brew_start_in_process(
                     }
                 )
 
+            # Snapshot completed brew state BEFORE post-brew mode restore resets brew->IDLE
             observed_state = session.state.brew
             final_reported_water = session.state.reported_water_ml
             final_scale_g = session.state.last_scale_g
             final_acked = list(session.state.acknowledged_opcodes)
+            final_mode = session.state.mode
+
+            # Persist telemetry, completion status, and Brew Result Card BEFORE attempting
+            # post-brew mode restore so a slow/failed 11511 can never lose or delay the cup result.
+            if save_journal and record is not None:
+                try:
+                    remaining_events = watch_summary.events[flushed_count:]
+                    if remaining_events:
+                        store.append_telemetry(brew_id, remaining_events)
+                        flushed_count = len(watch_summary.events)
+                    record.execution.status = _brew_state_to_record_status(observed_state)
+                    record.execution.watch_end_reason = watch_summary.end_reason
+                    record.execution.worker_pid = None
+                    record.execution.acknowledged_opcodes = final_acked
+                    record.execution.initial_mode = initial_mode
+                    record.execution.final_mode = final_mode
+                    if final_reported_water is not None:
+                        record.execution.reported_water_ml = final_reported_water
+                    if final_scale_g is not None:
+                        record.execution.raw_scale_g = final_scale_g
+                    if watch_summary.brew_duration_s is not None:
+                        record.execution.total_time_s = round(watch_summary.brew_duration_s)
+                    elif watch_summary.actual_duration_s > 0:
+                        record.execution.total_time_s = round(watch_summary.actual_duration_s)
+
+                    svg_path, png_path = store.card_paths(brew_id)
+                    telem_all = store.read_telemetry(brew_id)
+                    card_info = card_service.generate_brew_card(
+                        record,
+                        svg_path=svg_path,
+                        png_path=png_path,
+                        bean=bean,
+                        telemetry_events=telem_all,
+                        card_copy=card_copy,
+                        export_png=export_png,
+                        lang=eff_lang,
+                    )
+                    record.summary = card_info["summary"]
+                    for cw in card_info.get("warnings") or []:
+                        post_warnings.append({"code": "W_CARD_EXPORT", "message": cw})
+                    store.save_brew(record)
+                except Exception as exc:
+                    journal_saved = False
+                    post_warnings.append(
+                        {
+                            "code": "W_JOURNAL_UPDATE_FAILED",
+                            "message": f"Post-brew summary/card update failed: {exc}",
+                        }
+                    )
+
+            target_post_mode = _compute_target_post_mode(eff_post_mode, initial_mode)
+            if (
+                target_post_mode is not None
+                and observed_state == BrewState.COMPLETED
+                and watch_summary.end_reason == "brew_completed"
+                and session.transport.is_connected
+                and session.state.fault_code is None
+                and session.state.mode != target_post_mode
+            ):
+                try:
+                    async with asyncio.timeout(8.0):
+                        mode_res = await session.restore_mode_after_brew(target_post_mode)
+                    post_brew_mode_switched = bool(mode_res.get("switched"))
+                    final_mode = session.state.mode
+                except Exception as mode_exc:
+                    post_brew_mode_note = _format_mode_switch_error(target_post_mode, mode_exc)
+                    post_warnings.append(
+                        {"code": "W_POST_BREW_MODE_SWITCH_FAILED", "message": post_brew_mode_note}
+                    )
+            elif (
+                eff_post_mode != "keep"
+                and initial_mode == "auto"
+                and final_mode == "pro"
+                and observed_state != BrewState.COMPLETED
+            ):
+                post_brew_mode_note = "Machine was switched from auto to pro before brew and remains in pro mode because brew did not finish normally."
+                post_warnings.append({"code": "W_MODE_LEFT_IN_PRO", "message": post_brew_mode_note})
+
+            if (
+                save_journal
+                and record is not None
+                and journal_saved
+                and (
+                    record.execution.final_mode != final_mode
+                    or record.execution.post_brew_mode_note != post_brew_mode_note
+                )
+            ):
+                with contextlib.suppress(Exception):
+                    record.execution.final_mode = final_mode
+                    record.execution.post_brew_mode_note = post_brew_mode_note
+                    store.save_brew(record)
         finally:
             await session.close()
             for cw in session.close_warnings:
                 post_warnings.append({"code": "W_BLE_DISCONNECT", "message": cw})
-
-    # Persist final telemetry, BrewSummary, and SVG/PNG card
-    card_info: dict[str, Any] | None = None
-    if save_journal and record is not None:
-        try:
-            remaining_events = watch_summary.events[flushed_count:]
-            if remaining_events:
-                store.append_telemetry(brew_id, remaining_events)
-            record.execution.status = _brew_state_to_record_status(observed_state)
-            record.execution.watch_end_reason = watch_summary.end_reason
-            record.execution.worker_pid = None
-            record.execution.acknowledged_opcodes = final_acked
-            if final_reported_water is not None:
-                record.execution.reported_water_ml = final_reported_water
-            if final_scale_g is not None:
-                record.execution.raw_scale_g = final_scale_g
-            if watch_summary.brew_duration_s is not None:
-                record.execution.total_time_s = round(watch_summary.brew_duration_s)
-            elif watch_summary.actual_duration_s > 0:
-                record.execution.total_time_s = round(watch_summary.actual_duration_s)
-
-            svg_path, png_path = store.card_paths(brew_id)
-            telem_all = store.read_telemetry(brew_id)
-            card_info = card_service.generate_brew_card(
-                record,
-                svg_path=svg_path,
-                png_path=png_path,
-                bean=bean,
-                telemetry_events=telem_all,
-                card_copy=card_copy,
-                export_png=export_png,
-                lang=eff_lang,
-            )
-            record.summary = card_info["summary"]
-            for cw in card_info.get("warnings") or []:
-                post_warnings.append({"code": "W_CARD_EXPORT", "message": cw})
-            store.save_brew(record)
-        except Exception as exc:
-            journal_saved = False
-            post_warnings.append(
-                {
-                    "code": "W_JOURNAL_UPDATE_FAILED",
-                    "message": f"Post-brew summary/card update failed: {exc}",
-                }
-            )
 
     next_step_key = (
         "brew.start.next_step_sim"
@@ -1110,6 +1382,10 @@ async def _run_brew_start_in_process(
             "raw_scale_g": final_scale_g,
             "telemetry_event_count": len(watch_summary.events),
             "watch_end_reason": watch_summary.end_reason,
+            "initial_mode": initial_mode,
+            "final_mode": final_mode,
+            "post_brew_mode": eff_post_mode,
+            "post_brew_mode_switched": post_brew_mode_switched,
             "summary": card_info["summary"].model_dump(mode="json") if card_info else None,
             "text_card": card_info["text_card"] if card_info else None,
             "card_generated": card_info["card_generated"] if card_info else False,
@@ -1128,7 +1404,8 @@ async def start_brew_on_device(
     raw_bean: dict[str, Any] | None = None,
     cli_transport: str | None = None,
     address: str | None = None,
-    auto_switch_pro: bool = False,
+    auto_switch_pro: bool | None = None,
+    post_brew_mode: str | None = None,
     watch_s: float = 0.0,
     background: bool = False,
     scenario: str | None = None,
@@ -1150,6 +1427,8 @@ async def start_brew_on_device(
     _ensure_remote_start_allowed(config)
     eff_lang = resolve_lang(lang, config.language)
     kind = resolve_transport_name(cli_transport, config)
+    eff_auto_switch = config.auto_switch_pro if auto_switch_pro is None else auto_switch_pro
+    eff_post_mode = _resolve_post_brew_mode(post_brew_mode, config)
 
     recipe_payload = dict(raw_recipe)
     if raw_bean is not None:
@@ -1162,7 +1441,8 @@ async def start_brew_on_device(
             recipe_payload,
             cli_transport=kind,
             address=address,
-            auto_switch_pro=auto_switch_pro,
+            auto_switch_pro=eff_auto_switch,
+            post_brew_mode=eff_post_mode,
             watch_s=watch_s,
             scenario=scenario,
             replay_trace=replay_trace,
@@ -1204,7 +1484,8 @@ async def start_brew_on_device(
         "raw_recipe": recipe_payload,
         "transport": kind,
         "address": address,
-        "auto_switch_pro": auto_switch_pro,
+        "auto_switch_pro": eff_auto_switch,
+        "post_brew_mode": eff_post_mode,
         "watch_s": watch_s,
         "scenario": scenario,
         "replay_trace": str(replay_trace) if replay_trace else None,
@@ -1415,6 +1696,8 @@ async def get_brew_result(
             "transport": record.execution.transport,
             "watch_end_reason": record.execution.watch_end_reason,
             "user_confirmed_finished": record.execution.user_confirmed_finished,
+            "initial_mode": record.execution.initial_mode,
+            "final_mode": record.execution.final_mode,
             "reported_water_ml": record.execution.reported_water_ml,
             "raw_scale_g": record.execution.raw_scale_g,
             "summary": card_info["summary"].model_dump(mode="json"),
@@ -1427,6 +1710,16 @@ async def get_brew_result(
             "png_backend": card_info["png_backend"],
             "warnings": [
                 *result_warnings,
+                *(
+                    [
+                        {
+                            "code": "W_POST_BREW_MODE_SWITCH_FAILED",
+                            "message": record.execution.post_brew_mode_note,
+                        }
+                    ]
+                    if record.execution.post_brew_mode_note
+                    else []
+                ),
                 *[
                     {"code": "W_CARD_EXPORT", "message": w}
                     for w in (card_info.get("warnings") or [])
@@ -1451,6 +1744,8 @@ async def get_brew_result(
         "transport": record.execution.transport,
         "watch_end_reason": record.execution.watch_end_reason,
         "user_confirmed_finished": record.execution.user_confirmed_finished,
+        "initial_mode": record.execution.initial_mode,
+        "final_mode": record.execution.final_mode,
         "reported_water_ml": record.execution.reported_water_ml,
         "raw_scale_g": record.execution.raw_scale_g,
         "summary": summary.model_dump(mode="json"),
@@ -1461,7 +1756,19 @@ async def get_brew_result(
         "share_recommended": False,
         "card_svg_path": summary.card_svg_path,
         "card_png_path": summary.card_png_path,
-        "warnings": result_warnings,
+        "warnings": [
+            *result_warnings,
+            *(
+                [
+                    {
+                        "code": "W_POST_BREW_MODE_SWITCH_FAILED",
+                        "message": record.execution.post_brew_mode_note,
+                    }
+                ]
+                if record.execution.post_brew_mode_note
+                else []
+            ),
+        ],
     }
 
 
@@ -1764,10 +2071,11 @@ async def sync_presets_to_device(
     confirm_plan_hash: str | None,
     cli_transport: str | None = None,
     address: str | None = None,
-    auto_switch_pro: bool = False,
+    auto_switch_pro: bool | None = None,
     scenario: str | None = None,
     record_trace: Path | None = None,
 ) -> tuple[TransportKind, bool, dict[str, Any]]:
+    eff_auto_switch = config.auto_switch_pro if auto_switch_pro is None else auto_switch_pro
     manifest, slot_recipes, plan = _load_manifest_and_recipes(
         manifest_path, water_source=config.water_source
     )
@@ -1798,7 +2106,7 @@ async def sync_presets_to_device(
                 slot_recipes,
                 plan=plan,
                 config_water_source=config.water_source,
-                auto_switch_pro=auto_switch_pro,
+                auto_switch_pro=eff_auto_switch,
             )
         finally:
             await session.close()

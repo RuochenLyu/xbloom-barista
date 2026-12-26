@@ -13,8 +13,8 @@
 
 ## Bluetooth LE 排查要点
 1. **官方 App 独占冲突**：xBloom Studio 仅允许 1 个 BLE 连接，连接前先彻底划掉退出手机端 `xBloom Coffee` App；`xbar` 每次命令或冲煮监听结束后会自动释放连接。
-2. **黑屏休眠冷唤醒**：机器长时间息屏休眠后，首次连接可能零回包，`xbar` 会在握手阶段自动断开重连一次唤醒；若偶发首次超时，直接重试一次即可秒连。
+2. **黑屏休眠冷唤醒**：机器长时间息屏休眠后，首次连接可能零回包或返回休眠态 `ui_state = 10`，`xbar` 会在握手阶段自动断开重连（最多 2 次）唤醒；若偶发仍超时，直接重试一次即可秒连。
 3. **已有挂起配方（`E_DEVICE_BUSY` / `HELD_UNKNOWN`）**：冷连发现机身停在 `ui_state = 31` 时，`xbar` 会保守拒绝覆盖加载；确认屏幕不是冲煮暂停后，执行 `xbar brew stop --json`（发 `8017` 并确认退回主屏 `1/65`）再加载。
-4. **Pro 模式门禁**：下发配方帧要求 Pro 模式（机身快速连按 3 下中间旋钮切换 Auto ↔ Pro）；仅在用户同意时传入 `--auto-switch-pro`。
+4. **Pro 模式门禁与自动切换**：下发配方帧要求 Pro 模式（机身快速连按 3 下中间旋钮或执行 `xbar device mode pro|auto`）；可在 `config.toml` 配置 `auto_switch_pro = true`（冲前自动切 Pro）和 `post_brew_mode = "auto"` / `"restore"`（冲完自动切回预制/原模式），或按需传 `--auto-switch-pro` / `--no-auto-switch-pro`。
 5. **macOS 蓝牙权限**：若扫描报 `E_BLE_PERMISSION`，检查「系统设置 → 隐私与安全性 → 蓝牙」是否已对当前终端/宿主应用授权。
 6. **模拟器与真机诚实区分**：必须核对 JSON 返回的 `transport` 与 `simulated` 字段并如实告知用户。

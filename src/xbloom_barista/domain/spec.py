@@ -102,6 +102,7 @@ NOTIFY_FAULT_OPCODES: frozenset[int] = frozenset({8203, 8204, 40517})
 ACTIVITY_PRO_HOME_CODE: int = 1
 ACTIVITY_AUTO_HOME_CODE: int = 65
 ACTIVITY_SLEEP_CODE: int = 10  # 0x0a: dimmed/sleeping screen seen on cold wake in Auto mode
+ACTIVITY_BREW_DONE_CODE: int = 36  # 0x24: post-brew "Enjoy" finish screen until dial press/timeout
 ACTIVITY_IDLE_CODES: frozenset[int] = frozenset(
     {0, ACTIVITY_PRO_HOME_CODE, ACTIVITY_AUTO_HOME_CODE}
 )  # 0=init, 1=pro home, 65=auto home

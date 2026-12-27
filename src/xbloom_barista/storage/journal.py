@@ -536,6 +536,129 @@ class JournalStore:
             "brews": len(brew_rows),
         }
 
+    def prune_card_cache(self, max_cards: int) -> dict[str, int]:
+        """Remove duplicate intermediate SVGs (when sibling PNG exists) and bound rendered card cache."""
+        cards_dir = self.config.cards_dir
+        dup_svgs = 0
+        old_cards = 0
+        freed_bytes = 0
+        if not cards_dir.is_dir():
+            return {
+                "duplicate_svgs_removed": 0,
+                "old_cards_removed": 0,
+                "freed_bytes": 0,
+            }
+
+        # 1. Remove duplicate .svg whenever a matching .png already exists
+        for svg_file in list(cards_dir.glob("*.svg")):
+            if svg_file.with_suffix(".png").is_file():
+                with contextlib.suppress(OSError):
+                    freed_bytes += svg_file.stat().st_size
+                    svg_file.unlink()
+                    dup_svgs += 1
+
+        # 2. Keep newest `max_cards` brew card groups (0 disables pruning)
+        if max_cards > 0:
+            groups: dict[str, list[Path]] = {}
+            for f in cards_dir.iterdir():
+                if f.is_file() and f.suffix.lower() in (".png", ".svg"):
+                    groups.setdefault(f.stem, []).append(f)
+            if len(groups) > max_cards:
+                ordered = sorted(
+                    groups.items(),
+                    key=lambda kv: max(p.stat().st_mtime for p in kv[1]),
+                    reverse=True,
+                )
+                for _stem, files in ordered[max_cards:]:
+                    for f in files:
+                        with contextlib.suppress(OSError):
+                            freed_bytes += f.stat().st_size
+                            f.unlink()
+                            old_cards += 1
+
+        return {
+            "duplicate_svgs_removed": dup_svgs,
+            "old_cards_removed": old_cards,
+            "freed_bytes": freed_bytes,
+        }
+
+    def clean_storage(
+        self,
+        *,
+        keep_cards: int = 30,
+        keep_plans: int = 10,
+        prune_telemetry_days: int | None = None,
+    ) -> dict[str, int]:
+        """Clean duplicate SVGs, excess card cache, stale temp plans/jobs, and optional old raw telemetry."""
+        card_res = self.prune_card_cache(keep_cards)
+        freed_bytes = card_res["freed_bytes"]
+        old_plans = 0
+        old_jobs = 0
+        old_telemetry = 0
+
+        plans_dir = self.config.home_dir / ".plans"
+        if plans_dir.is_dir():
+            plan_files = sorted(
+                (p for p in plans_dir.glob("*.yaml") if p.is_file()),
+                key=lambda p: p.stat().st_mtime,
+                reverse=True,
+            )
+            for p in plan_files[max(0, keep_plans) :]:
+                with contextlib.suppress(OSError):
+                    freed_bytes += p.stat().st_size
+                    p.unlink()
+                    old_plans += 1
+
+        jobs_dir = self.config.home_dir / ".jobs"
+        now_ts = time.time()
+        if jobs_dir.is_dir():
+            for p in jobs_dir.iterdir():
+                if p.is_file() and (now_ts - p.stat().st_mtime) > 86400.0:
+                    with contextlib.suppress(OSError):
+                        freed_bytes += p.stat().st_size
+                        p.unlink()
+                        old_jobs += 1
+
+        if prune_telemetry_days is not None and prune_telemetry_days >= 0:
+            cutoff_ts = now_ts - float(prune_telemetry_days) * 86400.0
+            for tf in self.config.telemetry_dir.rglob("*.jsonl"):
+                if not tf.is_file():
+                    continue
+                if tf.stat().st_mtime > cutoff_ts:
+                    continue
+                brew_id = tf.stem
+                try:
+                    rec = self.get_brew(brew_id)
+                except XBarError:
+                    continue
+                # Only prune raw telemetry after curve_points are safely persisted in BrewSummary
+                if (
+                    rec.execution.status == "completed"
+                    and rec.summary is not None
+                    and bool(rec.summary.curve_points)
+                ):
+                    with contextlib.suppress(OSError):
+                        freed_bytes += tf.stat().st_size
+                        tf.unlink()
+                        old_telemetry += 1
+
+        removed_total = (
+            card_res["duplicate_svgs_removed"]
+            + card_res["old_cards_removed"]
+            + old_plans
+            + old_jobs
+            + old_telemetry
+        )
+        return {
+            "removed_files": removed_total,
+            "freed_bytes": freed_bytes,
+            "duplicate_svgs_removed": card_res["duplicate_svgs_removed"],
+            "old_cards_removed": card_res["old_cards_removed"],
+            "old_plans_removed": old_plans,
+            "old_jobs_removed": old_jobs,
+            "old_telemetry_removed": old_telemetry,
+        }
+
     # ------------------------------------------------------------------
     # Preset Sync Snapshot
     # ------------------------------------------------------------------

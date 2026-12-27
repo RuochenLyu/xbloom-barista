@@ -1344,9 +1344,18 @@ def cmd_journal_show(
 def cmd_journal_card(
     brew_id: str = typer.Argument(..., help="历史冲煮 ID。"),
     output: Path | None = typer.Option(
-        None, "-o", "--output", help="自定义 SVG 输出路径（PNG 同名输出）。"
+        None,
+        "-o",
+        "--output",
+        help="自定义输出路径（.svg / .png / 搭配 --embed-html 输出 .html）。",
     ),
-    export_png: bool = typer.Option(True, "--png/--no-png", help="同时导出 1080x1080 高清 PNG。"),
+    export_png: bool = typer.Option(
+        True, "--png/--no-png", help="导出 1080x1080 高清 PNG（默认不保留重复 SVG）。"
+    ),
+    keep_svg: bool = typer.Option(False, "--keep-svg", help="导出 PNG 后仍保留中间 SVG 源文件。"),
+    embed_html: bool = typer.Option(
+        False, "--embed-html", help="输出可直接内联展示的轻量 HTML 卡片（不写入 cards/ 冗余文件）。"
+    ),
     card_copy: str | None = typer.Option(
         None, "--card-copy", help="可选：设置结果卡预计风味一句话。"
     ),
@@ -1356,14 +1365,25 @@ def cmd_journal_card(
     try:
         cfg = load_config()
         eff_lang = _eff_lang(cfg, lang)
+        eff_keep_svg: bool | None = True if keep_svg else None
         result = brew_service.render_journal_card(
             cfg,
             brew_id,
             output_svg=output,
             export_png=export_png,
+            keep_svg=eff_keep_svg,
+            embed_html=embed_html,
             card_copy=card_copy,
             lang=eff_lang,
         )
+        if embed_html and not as_json:
+            if not result.get("embed_html"):
+                console.print(result.get("text_card") or "")
+            elif output is None:
+                sys.stdout.write(result["embed_html"])
+            else:
+                console.print(f"HTML: {output}")
+            return
         human = result.get("text_card") or ""
         if result.get("card_png_path"):
             human += f"\nPNG: {result['card_png_path']}"
@@ -1762,3 +1782,41 @@ def cmd_data_reindex(as_json: bool = typer.Option(False, "--json")) -> None:
         _emit(command="data.reindex", ok=True, as_json=as_json, data={"counts": counts})
     except Exception as exc:
         _handle_error("data.reindex", exc, as_json=as_json)
+
+
+@data_app.command("clean")
+def cmd_data_clean(
+    keep_cards: int | None = typer.Option(
+        None,
+        "--keep-cards",
+        help="保留最新 N 张结果卡缓存（0 表示不裁剪，默认继承 max_cached_cards=30）。",
+    ),
+    prune_telemetry_days: int | None = typer.Option(
+        None,
+        "--prune-telemetry-days",
+        help="可选：清理超过 N 天且已保存摘要曲线的原始 JSONL 遥测以节省空间（历史卡片仍可随时重绘）。",
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    try:
+        cfg = load_config()
+        eff_keep = cfg.max_cached_cards if keep_cards is None else max(0, keep_cards)
+        stats = JournalStore(cfg).clean_storage(
+            keep_cards=eff_keep,
+            prune_telemetry_days=prune_telemetry_days,
+        )
+        kb = stats["freed_bytes"] / 1024.0
+        summary = (
+            f"已清理 {stats['removed_files']} 个冗余/缓存文件，释放 {kb:.1f} KB "
+            f"（重复 SVG: {stats['duplicate_svgs_removed']}，旧卡片: {stats['old_cards_removed']}，"
+            f"临时方案: {stats['old_plans_removed']}，旧遥测: {stats['old_telemetry_removed']}）"
+        )
+        _emit(
+            command="data.clean",
+            ok=True,
+            as_json=as_json,
+            data=stats,
+            human_summary=summary,
+        )
+    except Exception as exc:
+        _handle_error("data.clean", exc, as_json=as_json)

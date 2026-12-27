@@ -409,16 +409,28 @@ async def test_unknown_state_settle_and_diagnostic_safety_boundary() -> None:
             received_at_monotonic=0.0,
             serial="J15TEST",
             firmware_version="V12.0D.500",
-            mode="pro",
-            water_enough=True,
+            mode="auto",
+            water_enough=False,
             water_source="tank",
             ui_state=36,
         )
     )
+    # Both assert_can_switch_mode() and assert_can_load() surface ui_state=36 + low_water together
+    # in one call, and NEVER mislabel the finish screen as BREWING / brew cancel.
+    with pytest.raises(XBarError) as exc_sw36:
+        st36.assert_can_switch_mode()
+    assert exc_sw36.value.code == ErrorCode.E_DEVICE_BUSY
+    assert exc_sw36.value.details["blockers"] == ["brew_done_screen", "low_water"]
+    assert "BREWING" not in exc_sw36.value.message and "brew cancel" not in (
+        exc_sw36.value.hint or ""
+    )
+
     with pytest.raises(XBarError) as exc_36:
         st36.assert_can_load()
-    assert exc_36.value.code == ErrorCode.E_DEVICE_BUSY and "ui_state=36" in (
-        exc_36.value.hint or ""
+    assert exc_36.value.code == ErrorCode.E_DEVICE_BUSY
+    assert exc_36.value.details["blockers"] == ["brew_done_screen", "low_water"]
+    assert (
+        "ui_state=36" in (exc_36.value.hint or "") and "water" in (exc_36.value.hint or "").lower()
     )
 
 
@@ -609,7 +621,7 @@ def test_brew_result_card_v6_duration_states_typography_privacy_and_en(tmp_path:
         assert 'text-anchor="middle"' not in svg and 'text-anchor="end"' not in svg
         assert "<tspan" not in svg and "J15SECRET9999" not in svg and "V12.0D.500" not in svg
 
-    # 1. Completed real brew: exact 40512 duration (190.6s = 3分11秒), 3-line wrap, balanced cream, PNG
+    # 1. Completed real brew: exact 40512 duration (190.6s = 3分11秒), single-PNG default (no duplicate SVG)
     long_copy = "预计入口是饱满的热带果汁与李子果甜，中段浮现乌龙茶香，尾韵带柔和红糖甜感。"
     rec_done = _make_record(recipe, bean_id=bean.id, total_time_s=232, card_copy=long_copy)
     svg_done, png_done = tmp_path / "done.svg", tmp_path / "done.png"
@@ -624,12 +636,31 @@ def test_brew_result_card_v6_duration_states_typography_privacy_and_en(tmp_path:
     assert out_done["card_generated"] and out_done["share_recommended"]
     assert out_done["summary"].actual_duration_s == pytest.approx(190.6, abs=0.1)
     assert recipe.estimated_brew_time_s > recipe.estimated_pour_time_s
-    done_svg = svg_done.read_text(encoding="utf-8")
+    if sys.platform == "darwin":
+        assert struct.unpack(">II", Path(out_done["png_path"]).read_bytes()[16:24]) == (1080, 1080)
+        assert out_done["svg_path"] is None and not svg_done.exists()
+    # Direct SVG & inline embed HTML assertions
+    done_svg = card_service.render_brew_card_svg(
+        out_done["summary"], created_at=rec_done.created_at, lang="zh"
+    )
     _assert_v6(done_svg)
     assert "3 分 11 秒" in done_svg and "五段均衡冲煮" in done_svg and "…" not in done_svg
     assert 'y="882.0"' in done_svg and 'y="1024.0"' in done_svg
-    if sys.platform == "darwin":
-        assert struct.unpack(">II", Path(out_done["png_path"]).read_bytes()[16:24]) == (1080, 1080)
+
+    embed_html = card_service.render_brew_card_embed_html(
+        out_done["summary"], created_at=rec_done.created_at, lang="zh"
+    )
+    assert (
+        "<!DOCTYPE html>" in embed_html and "<svg " in embed_html and "五段均衡冲煮" in embed_html
+    )
+    assert not re.search(r'(?:src|href)\s*=\s*["\']https?://', embed_html)
+
+    # Saved summary preserves curve & duration even after raw telemetry JSONL is pruned
+    rec_done.summary = out_done["summary"]
+    rebuilt = card_service.build_brew_summary(rec_done, bean=bean, telemetry_events=[], lang="zh")
+    assert rebuilt.curve_complete is True
+    assert rebuilt.actual_duration_s == pytest.approx(190.6, abs=0.1)
+    assert len(rebuilt.curve_points) == len(out_done["summary"].curve_points)
 
     # 2. Partial host-restarted (zero pours vs mid-pour) preserves card_copy & sets share_recommended=False
     rec_part = _make_record(
@@ -1074,3 +1105,86 @@ def test_cli_device_mode_and_single_shot_brew_start_from_bean(
     assert json.loads(r_blocked.stdout)["errors"][0]["code"] == "E_SAFETY_POLICY"
     assert not (fresh_home / "beans").exists()
     assert not (fresh_home / ".plans").exists()
+
+
+async def test_consecutive_brew_low_water_warning_cache_pruning_and_data_clean(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home_dir = tmp_path / "clean_home"
+    home_dir.mkdir(parents=True, exist_ok=True)
+    (home_dir / "config.toml").write_text("max_cached_cards = 2\n", encoding="utf-8")
+    monkeypatch.setenv("XBAR_HOME", str(home_dir))
+    cfg = load_config(home_dir)
+    assert cfg.max_cached_cards == 2
+    store = JournalStore(cfg)
+
+    recipe = _sample_recipe(pour_count=4, method_name="四段阶梯降温")
+    rec_low = _make_record(recipe, brew_id="brew_LOWWATER1")
+    rec_low.execution.water_enough_at_end = False
+    rec_low.execution.final_ui_state = 36
+    store.save_brew(rec_low)
+    store.append_telemetry(
+        "brew_LOWWATER1",
+        [
+            {"cmd": 40510, "t_ms": 1000.0},
+            {"cmd": 40523, "water_ml": 240.0, "t_ms": 120000.0},
+            {"cmd": 40512, "t_ms": 130000.0},
+        ],
+    )
+
+    # 1. brew result surfaces low-water warning for next cup
+    res_low = await brew_service.get_brew_result(cfg, "brew_LOWWATER1", export_png=False)
+    assert res_low["water_enough_at_end"] is False
+    assert res_low["final_ui_state"] == 36
+    assert any(w["code"] == "W_LOW_WATER_FOR_NEXT_BREW" for w in res_low["warnings"])
+
+    # 2. Aborted brew refuses embed-html card fabrication
+    rec_aborted = _make_record(recipe, brew_id="brew_ABORT01", status="aborted")
+    store.save_brew(rec_aborted)
+    emb_ab = brew_service.render_journal_card(cfg, "brew_ABORT01", embed_html=True)
+    assert emb_ab["card_generated"] is False and emb_ab["embed_html"] is None
+
+    # 3. Custom `-o out.png` keeps only PNG (no leftover sibling .svg)
+    if sys.platform == "darwin":
+        out_png = tmp_path / "custom_out.png"
+        card_out = brew_service.render_journal_card(
+            cfg, "brew_LOWWATER1", output_svg=out_png, export_png=True
+        )
+        assert out_png.is_file() and not out_png.with_suffix(".svg").exists()
+        assert card_out["card_svg_path"] is None
+
+    # 4. Simulate legacy duplicate SVGs + 4 cached PNGs + stale plans, then run `xbar data clean`
+    store.ensure_dirs()
+    for idx in range(4):
+        png = cfg.cards_dir / f"brew_OLD0{idx}.png"
+        svg = cfg.cards_dir / f"brew_OLD0{idx}.svg"
+        png.write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 32)
+        svg.write_text("<svg/>", encoding="utf-8")
+        ts = 1_700_000_000 + idx * 100
+        os.utime(png, (ts, ts))
+        os.utime(svg, (ts, ts))
+    plans_dir = cfg.home_dir / ".plans"
+    plans_dir.mkdir(exist_ok=True)
+    for idx in range(12):
+        p = plans_dir / f"plan_{idx:02d}.yaml"
+        p.write_text("id: p\n", encoding="utf-8")
+        os.utime(p, (1_700_000_000 + idx, 1_700_000_000 + idx))
+
+    runner = CliRunner()
+    r_clean = runner.invoke(
+        app, ["data", "clean", "--keep-cards", "2", "--prune-telemetry-days", "0", "--json"]
+    )
+    assert r_clean.exit_code == 0, r_clean.stdout
+    stats = json.loads(r_clean.stdout)["data"]
+    assert stats["duplicate_svgs_removed"] >= 4
+    assert stats["old_cards_removed"] >= 2
+    assert stats["old_plans_removed"] >= 2
+    assert stats["old_telemetry_removed"] >= 1
+    assert len(list(cfg.cards_dir.glob("*.png"))) <= 2
+    assert not (cfg.telemetry_dir / "brew_LOWWATER1.jsonl").exists()
+
+    # Even after raw telemetry JSONL was pruned, re-rendering preserves the exact curve & duration!
+    rerender = brew_service.render_journal_card(cfg, "brew_LOWWATER1", embed_html=True)
+    assert rerender["card_generated"] is True
+    assert rerender["summary"]["curve_complete"] is True
+    assert rerender["summary"]["actual_duration_s"] == pytest.approx(129.0, abs=0.2)

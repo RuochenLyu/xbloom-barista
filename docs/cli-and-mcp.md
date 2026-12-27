@@ -50,7 +50,7 @@
 | `xbar brew plan <file\|->` | 离线预演仅上膛指令计划（`[8100, 8102, 8104, 8001/8004]`） |
 | `xbar brew load <file\|-> [--transport sim\|ble] [--auto-switch-pro] [--post-brew-mode ...] [--watch N]` | **仅上膛加载配方**（永不发送启动指令），核对上膛状态，可选持续监听冲煮完成、记录日志并切回目标模式 |
 | `xbar brew start [<file\|->] [--bean-file <file\|->] [--goal ...] [--dose N] [--iced --ice-ready] [--auto-switch-pro] [--post-brew-mode ...] [--card-copy "..."] [--background/--foreground] [--again]` | **可选远程自动开冲（`8002`）**：需开启 `allow_remote_start = true`；支持传配方或 `--bean-file -` 一步匹配直冲，真机 BLE 默认后台 worker 返回 `brew_id`，支持 15 分钟防重复、冲完自动出卡并按 `post_brew_mode` 切回预制/原模式 |
-| `xbar brew result <brew_id> [--wait N] [--confirm-finished] [--card/--no-card]` | 查询精简冲煮进度或获取最终 `BrewSummary`、文字卡与 1080×1080 SVG/PNG 分享卡；`--confirm-finished` 用于在电脑重启中断后按用户目视确认结单 |
+| `xbar brew result <brew_id> [--wait N] [--confirm-finished] [--card/--no-card]` | 查询精简冲煮进度或获取最终 `BrewSummary`、文字卡、`water_enough_at_end` 与 1080×1080 高清 PNG 分享卡（默认不保留重复 SVG）；`--confirm-finished` 用于在电脑重启中断后按用户目视确认结单 |
 | `xbar brew stop` / `xbar brew cancel` | 已上膛时卸除配方，冲煮中发送停止指令（**冲煮中途停止尚未实机验证**，紧急情况请直接断电） |
 | `xbar preset plan <slots.yaml>` | 校验 A/B/C 三槽清单并生成确认哈希 `plan_hash` |
 | `xbar preset sync <slots.yaml> --confirm <hash> [--transport sim\|ble]` | 依次写入 A/B/C 全部三槽预设并追踪部分失败（**尚未实机验证**） |
@@ -61,10 +61,10 @@
 |---|---|
 | `xbar bean add <file\|->` / `list` / `show <id>` | 管理位于 `XBAR_HOME/beans/` 的咖啡豆档案 |
 | `xbar journal list [--bean <id>] [--include-simulated]` / `show <id>` | 查看冲煮记录（默认排除模拟记录） |
-| `xbar journal card <brew_id> [-o out.svg] [--png/--no-png] [--card-copy "..."]` | 为指定冲煮生成或重新渲染 1080×1080 极简手冲结果卡（SVG/PNG + 文字卡） |
+| `xbar journal card <brew_id> [-o out.png\|.svg\|.html] [--png/--no-png] [--keep-svg] [--embed-html] [--card-copy "..."]` | 为指定冲煮生成或重新渲染 1080×1080 极简手冲结果卡（默认单 PNG；`--embed-html` 输出零外链轻量内联 HTML；支持清理缓存后无损重绘） |
 | `xbar journal feedback <brew_id> --notes "..." [--overall 1..5] [--defect ...]` | 录入结构化品鉴评价与原始自然语言反馈 |
 | `xbar trace sanitize <raw.jsonl> -o <clean.jsonl>` | 脱敏真实抓包中的序列号与固件标识，同时重算有效 CRC16 供 `replay` 离线回归 |
-| `xbar data init` / `xbar data reindex` | 初始化 `XBAR_HOME` 或从规范 YAML 原子重建相对路径 SQLite 索引 |
+| `xbar data init` / `xbar data reindex` / `xbar data clean [--keep-cards N] [--prune-telemetry-days N]` | 初始化 `XBAR_HOME`、重建相对路径 SQLite 索引，或清理重复 SVG / 过期卡片缓存 / 可选旧遥测 |
 
 ---
 
@@ -88,7 +88,8 @@ allow_remote_start = false         # 设为 true 后方可使用 `xbar brew star
 auto_switch_pro = false            # 设为 true 后，冲煮前若处于预制（Auto）模式会自动切到 Pro 模式
 post_brew_mode = "keep"            # 冲煮完成后自动切换模式："keep" | "restore" | "auto"（切回预制）| "pro"
 
-# 语言
+# 缓存与语言
+max_cached_cards = 30              # 最多自动缓存最近 N 张结果卡 PNG（0 表示不自动裁剪；历史记录仍可随时重绘）
 language = "zh"                    # "zh"（默认）| "en"
 ```
 

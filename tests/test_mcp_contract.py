@@ -125,7 +125,11 @@ async def test_mcp_safety_boundary_opt_in_brew_start_and_tools_cleanly(
     res = _extract_tool_json(await server.call_tool("brew_result", {"brew_id": brew_id}))
     assert res["ok"] is True
     assert res["data"]["card_generated"] is True
-    assert Path(res["data"]["card_svg_path"]).is_file()
+    if res["data"]["card_png_path"]:
+        assert Path(res["data"]["card_png_path"]).is_file()
+        assert res["data"]["card_svg_path"] is None
+    else:
+        assert Path(res["data"]["card_svg_path"]).is_file()
 
     stopped = _extract_tool_json(await server.call_tool("brew_stop", {"transport": "sim"}))
     assert stopped["ok"] is True

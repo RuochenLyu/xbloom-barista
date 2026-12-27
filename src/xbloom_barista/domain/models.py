@@ -613,6 +613,8 @@ class BrewExecution(StrictModel):
     error_message: str | None = None
     initial_mode: str | None = None
     final_mode: str | None = None
+    final_ui_state: int | None = None
+    water_enough_at_end: bool | None = None
     post_brew_mode_note: str | None = None
 
 

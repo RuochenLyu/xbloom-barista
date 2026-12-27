@@ -121,7 +121,11 @@ def test_cli_brew_commands_and_opt_in_remote_start_gate(tmp_path: Path, monkeypa
     assert start_env["data"]["state"] == "COMPLETED"
     assert start_env["data"]["card_generated"] is True
     brew_id = start_env["data"]["brew_id"]
-    assert Path(start_env["data"]["card_svg_path"]).is_file()
+    if start_env["data"]["card_png_path"]:
+        assert Path(start_env["data"]["card_png_path"]).is_file()
+        assert start_env["data"]["card_svg_path"] is None
+    else:
+        assert Path(start_env["data"]["card_svg_path"]).is_file()
 
     # 3. Same recipe within 15 min is deduplicated unless --again is passed
     r_dup = runner.invoke(app, ["brew", "start", sample_path, "--transport", "sim", "--json"])
@@ -153,6 +157,14 @@ def test_cli_brew_commands_and_opt_in_remote_start_gate(tmp_path: Path, monkeypa
     )
     assert r_card.exit_code == 0
     assert custom_svg.is_file()
+
+    r_embed = runner.invoke(app, ["journal", "card", brew_id, "--embed-html"])
+    assert r_embed.exit_code == 0
+    assert "<!DOCTYPE html>" in r_embed.stdout and "<svg " in r_embed.stdout
+
+    r_clean = runner.invoke(app, ["data", "clean", "--keep-cards", "1", "--json"])
+    assert r_clean.exit_code == 0
+    assert json.loads(r_clean.stdout)["command"] == "data.clean"
 
     r_stop = runner.invoke(app, ["brew", "stop", "--transport", "sim", "--json"])
     assert r_stop.exit_code == 0

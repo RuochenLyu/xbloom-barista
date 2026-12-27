@@ -693,8 +693,10 @@ class DeviceSession:
         if self.state.brew == BrewState.UNKNOWN and self.state.fault_code is None:
             await self._settle_unknown_state_before_write()
 
+        switched_to_pro = False
         if auto_switch_pro and self.state.mode != "pro":
             await self.ensure_pro_mode(auto_switch=True)
+            switched_to_pro = True
 
         # Pre-flight safety check BEFORE settle so HELD_UNKNOWN (ui_state=31) / busy / low-water
         # fail immediately without waiting 2.5s for an idle notification that will never arrive.
@@ -704,7 +706,9 @@ class DeviceSession:
             config_water_source=config_water_source,
         )
 
-        await self._wait_for_session_settle()
+        # Skip redundant settle margin when set_mode("pro") already waited for 8023=1 + 0.15s
+        if not switched_to_pro:
+            await self._wait_for_session_settle()
 
         # Re-check safety after settle in case machine status changed during init
         self.state.assert_can_load(
@@ -765,7 +769,7 @@ class DeviceSession:
                 )
                 acked.append(pf.opcode)
                 if not self.transport.simulated:
-                    await asyncio.sleep(0.1)
+                    await asyncio.sleep(0.05)
                 continue
 
             # Recipe commit frame (8001/8004): NEVER blindly resend on timeout!

@@ -832,6 +832,14 @@ def build_brew_summary(
     recorded_pts, curve_complete, pour_dur_s, bloom_times_s = extract_recorded_curve(telem)
     stages = _align_stages_to_telemetry(planned_stages, recorded_pts, bloom_times_s)
 
+    # Preserve previously extracted curve & stages if raw telemetry JSONL was pruned for storage hygiene
+    if not recorded_pts and record.summary is not None and record.summary.curve_points:
+        recorded_pts = list(record.summary.curve_points)
+        curve_complete = record.summary.curve_complete
+        pour_dur_s = record.summary.actual_duration_s
+        if record.summary.stages and len(record.summary.stages) == len(planned_stages):
+            stages = list(record.summary.stages)
+
     hot_water_only = not recipe.grinder.enabled
     grind_size = int(recipe.grinder.size) if recipe.grinder.enabled and recipe.grinder.size else 0
     bean_name = bean.name if bean is not None else recipe.localized_name(lang)
@@ -1286,6 +1294,42 @@ def render_brew_card_svg(
     return "\n".join(parts) + "\n"
 
 
+def render_brew_card_embed_html(
+    summary: BrewSummary,
+    *,
+    created_at: datetime | None = None,
+    lang: Language = "zh",
+    max_width_px: int = 400,
+) -> str:
+    """Wrap the 1:1 SVG Brew Result Card in a compact, self-contained HTML embed for inline chat display.
+
+    Uses zero external resources (CSP-safe), transparent body background, and caps width at
+    <=400px so the 1:1 card fits comfortably inline (<450px height) on both mobile and desktop.
+    """
+    svg_markup = render_brew_card_svg(summary, created_at=created_at, lang=lang).strip()
+    title = escape(summary.bean_name or ("手冲结果卡" if lang == "zh" else "Brew Result Card"))
+    return (
+        "<!DOCTYPE html>\n"
+        '<html lang="' + ("zh-CN" if lang == "zh" else "en") + '">\n'
+        "<head>\n"
+        '  <meta charset="utf-8">\n'
+        '  <meta name="viewport" content="width=device-width,initial-scale=1">\n'
+        f"  <title>{title}</title>\n"
+        "  <style>\n"
+        "    html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }\n"
+        "    .card-wrap { width: 100%; max-width: " + str(max_width_px) + "px; padding: 4px 0; }\n"
+        "    .card-wrap svg { display: block; width: 100%; height: auto; aspect-ratio: 1 / 1; border-radius: 16px; border: 1px solid rgba(128, 128, 128, 0.16); box-sizing: border-box; }\n"
+        "  </style>\n"
+        "</head>\n"
+        "<body>\n"
+        '  <div class="card-wrap">\n'
+        f"    {svg_markup}\n"
+        "  </div>\n"
+        "</body>\n"
+        "</html>\n"
+    )
+
+
 # ---------------------------------------------------------------------------
 # Plain-text card & PNG export
 # ---------------------------------------------------------------------------
@@ -1471,11 +1515,14 @@ def generate_brew_card(
     telemetry_events: list[dict[str, Any]] | None = None,
     card_copy: str | None = None,
     export_png: bool = True,
+    keep_svg: bool = False,
     lang: Language = "zh",
 ) -> dict[str, Any]:
-    """Build BrewSummary and render shareable SVG (+ optional PNG) + plain-text card.
+    """Build BrewSummary and render shareable 1:1 PNG (or SVG fallback) + plain-text card.
 
-    Aborted or failed brews return ``card_generated=False`` and a text-only explanation.
+    When PNG export succeeds and ``keep_svg=False`` (default), removes the intermediate ``.svg``
+    file so ``cards/`` never stores duplicate PNG + SVG copies. Aborted or failed brews return
+    ``card_generated=False`` and a text-only explanation.
     """
     summary = build_brew_summary(
         record,
@@ -1501,7 +1548,6 @@ def generate_brew_card(
     svg_text = render_brew_card_svg(summary, created_at=record.created_at, lang=lang)
     svg_path.parent.mkdir(parents=True, exist_ok=True)
     svg_path.write_text(svg_text, encoding="utf-8")
-    summary.card_svg_path = str(svg_path)
 
     exported_png: Path | None = None
     png_backend: str | None = None
@@ -1516,8 +1562,15 @@ def generate_brew_card(
     if export_png and png_path is not None:
         exported_png, png_backend, png_warnings = export_svg_to_png(svg_path, png_path)
         warnings.extend(png_warnings)
-        if exported_png is not None:
-            summary.card_png_path = str(exported_png)
+
+    final_svg_path: Path | None = svg_path
+    if exported_png is not None:
+        summary.card_png_path = str(exported_png)
+        if not keep_svg:
+            with contextlib.suppress(OSError):
+                svg_path.unlink()
+            final_svg_path = None
+    summary.card_svg_path = str(final_svg_path) if final_svg_path is not None else None
 
     return {
         "summary": summary,
@@ -1525,7 +1578,7 @@ def generate_brew_card(
         "card_generated": True,
         "share_recommended": _resolve_visual_state(summary) == "done",
         "skipped_reason": None,
-        "svg_path": str(svg_path),
+        "svg_path": str(final_svg_path) if final_svg_path is not None else None,
         "png_path": str(exported_png) if exported_png is not None else None,
         "png_backend": png_backend,
         "warnings": warnings,

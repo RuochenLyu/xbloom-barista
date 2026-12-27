@@ -198,11 +198,42 @@ class DeviceSafetyState:
             BrewState.ARMED,
             BrewState.HELD_UNKNOWN,
         ):
+            is_brew_done = (
+                self.ui_state == spec.ACTIVITY_BREW_DONE_CODE
+                or self.activity == spec.ACTIVITY_BREW_DONE_CODE
+            )
+            blockers: list[str] = ["brew_done_screen" if is_brew_done else self.brew.value.lower()]
+            if self.water_enough is False:
+                blockers.append("low_water")
+            if is_brew_done:
+                msg = (
+                    "Machine is on the previous cup's finish screen (ui_state=36); "
+                    "cannot switch mode until it returns to the home screen."
+                )
+                hint = (
+                    "Press the dial once on xBloom Studio to clear the finish screen back to home"
+                )
+                if self.water_enough is False:
+                    msg += " Also: water tank is low (water_enough=0)."
+                    hint += ", and refill the water tank before starting the next cup."
+                else:
+                    hint += "."
+            else:
+                msg = f"Cannot switch mode while machine brew state is '{self.brew.value}'."
+                hint = "Run `xbar brew cancel` or clear the current screen on xBloom Studio first."
             raise XBarError(
                 ErrorCode.E_DEVICE_BUSY,
-                f"Cannot switch mode while machine brew state is '{self.brew.value}'.",
+                msg,
                 exit_code=ExitCode.SAFETY_REJECTED,
-                hint="Run `xbar brew cancel` or clear the current screen on xBloom Studio first.",
+                hint=hint,
+                details={
+                    "brew_state": self.brew.value,
+                    "ui_state": self.ui_state,
+                    "activity": self.activity,
+                    "mode": self.mode,
+                    "water_enough": self.water_enough,
+                    "blockers": blockers,
+                },
             )
         if self.last_machine_info is None:
             raise XBarError(
@@ -282,26 +313,41 @@ class DeviceSafetyState:
                     "Machine already has an armed recipe; confirm on screen or run `xbar brew cancel` "
                     "before loading a different recipe."
                 )
-            elif self.ui_state == 36:
+            elif self.ui_state == spec.ACTIVITY_BREW_DONE_CODE:
                 hint = (
                     "Machine is on the brew-finished screen (ui_state=36). Confirm the previous cup "
                     "is done and press the dial on xBloom Studio to return to the home screen before "
                     "starting the next cup (do NOT auto-cancel)."
                 )
+                if self.water_enough is False:
+                    hint += " Also refill the water tank (water_enough=0)."
             else:
                 hint = (
                     "A brew is currently active or paused; wait for it to finish — "
                     "do NOT cancel an active brew automatically."
                 )
+            blockers = [
+                "brew_done_screen"
+                if self.ui_state == spec.ACTIVITY_BREW_DONE_CODE
+                else self.brew.value.lower()
+            ]
+            if self.water_enough is False:
+                blockers.append("low_water")
+            msg = f"Cannot load recipe while machine brew state is '{self.brew.value}' (activity={self.activity}, ui_state={self.ui_state})."
+            if self.ui_state == spec.ACTIVITY_BREW_DONE_CODE and self.water_enough is False:
+                msg += " Water tank is also low (water_enough=0)."
             raise XBarError(
                 ErrorCode.E_DEVICE_BUSY,
-                f"Cannot load recipe while machine brew state is '{self.brew.value}' (activity={self.activity}, ui_state={self.ui_state}).",
+                msg,
                 exit_code=ExitCode.SAFETY_REJECTED,
                 hint=hint,
                 details={
                     "brew_state": self.brew.value,
                     "activity": self.activity,
                     "ui_state": self.ui_state,
+                    "mode": self.mode,
+                    "water_enough": self.water_enough,
+                    "blockers": blockers,
                 },
             )
         if self.last_machine_info is None:

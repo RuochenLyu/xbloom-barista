@@ -597,6 +597,7 @@ async def load_recipe_to_device(
             final_reported_water = session.state.reported_water_ml
             final_scale_g = session.state.last_scale_g
             final_mode = session.state.mode
+            water_enough_at_end = session.state.water_enough
 
             target_post_mode = _compute_target_post_mode(eff_post_mode, initial_mode)
             if (
@@ -650,6 +651,8 @@ async def load_recipe_to_device(
             record.execution.status = _brew_state_to_record_status(observed_state)
             record.execution.initial_mode = initial_mode
             record.execution.final_mode = final_mode
+            record.execution.final_ui_state = final_ui_state
+            record.execution.water_enough_at_end = water_enough_at_end
             record.execution.post_brew_mode_note = post_brew_mode_note
             if final_reported_water is not None:
                 record.execution.reported_water_ml = final_reported_water
@@ -701,6 +704,8 @@ async def load_recipe_to_device(
             "watch_end_reason": watch_summary.end_reason if watch_s > 0 else None,
             "initial_mode": initial_mode,
             "final_mode": final_mode,
+            "final_ui_state": final_ui_state,
+            "water_enough_at_end": water_enough_at_end,
             "post_brew_mode": eff_post_mode,
             "post_brew_mode_switched": post_brew_mode_switched,
             "warnings": post_warnings,
@@ -1252,6 +1257,20 @@ async def _run_brew_start_in_process(
             final_scale_g = session.state.last_scale_g
             final_acked = list(session.state.acknowledged_opcodes)
             final_mode = session.state.mode
+            final_ui_state = session.state.ui_state
+            water_enough_at_end = session.state.water_enough
+
+            if water_enough_at_end is False and observed_state == BrewState.COMPLETED:
+                post_warnings.append(
+                    {
+                        "code": "W_LOW_WATER_FOR_NEXT_BREW",
+                        "message": (
+                            "水箱水量偏低，冲下一杯前记得顺手加水。"
+                            if eff_lang == "zh"
+                            else "Water tank ran low near the end of this brew; refill before starting the next cup."
+                        ),
+                    }
+                )
 
             # Persist telemetry, completion status, and Brew Result Card BEFORE attempting
             # post-brew mode restore so a slow/failed 11511 can never lose or delay the cup result.
@@ -1267,6 +1286,8 @@ async def _run_brew_start_in_process(
                     record.execution.acknowledged_opcodes = final_acked
                     record.execution.initial_mode = initial_mode
                     record.execution.final_mode = final_mode
+                    record.execution.final_ui_state = final_ui_state
+                    record.execution.water_enough_at_end = water_enough_at_end
                     if final_reported_water is not None:
                         record.execution.reported_water_ml = final_reported_water
                     if final_scale_g is not None:
@@ -1292,6 +1313,8 @@ async def _run_brew_start_in_process(
                     for cw in card_info.get("warnings") or []:
                         post_warnings.append({"code": "W_CARD_EXPORT", "message": cw})
                     store.save_brew(record)
+                    with contextlib.suppress(Exception):
+                        store.prune_card_cache(config.max_cached_cards)
                 except Exception as exc:
                     journal_saved = False
                     post_warnings.append(
@@ -1315,6 +1338,7 @@ async def _run_brew_start_in_process(
                         mode_res = await session.restore_mode_after_brew(target_post_mode)
                     post_brew_mode_switched = bool(mode_res.get("switched"))
                     final_mode = session.state.mode
+                    final_ui_state = session.state.ui_state
                 except Exception as mode_exc:
                     post_brew_mode_note = _format_mode_switch_error(target_post_mode, mode_exc)
                     post_warnings.append(
@@ -1335,11 +1359,13 @@ async def _run_brew_start_in_process(
                 and journal_saved
                 and (
                     record.execution.final_mode != final_mode
+                    or record.execution.final_ui_state != final_ui_state
                     or record.execution.post_brew_mode_note != post_brew_mode_note
                 )
             ):
                 with contextlib.suppress(Exception):
                     record.execution.final_mode = final_mode
+                    record.execution.final_ui_state = final_ui_state
                     record.execution.post_brew_mode_note = post_brew_mode_note
                     store.save_brew(record)
         finally:
@@ -1384,6 +1410,8 @@ async def _run_brew_start_in_process(
             "watch_end_reason": watch_summary.end_reason,
             "initial_mode": initial_mode,
             "final_mode": final_mode,
+            "final_ui_state": final_ui_state,
+            "water_enough_at_end": water_enough_at_end,
             "post_brew_mode": eff_post_mode,
             "post_brew_mode_switched": post_brew_mode_switched,
             "summary": card_info["summary"].model_dump(mode="json") if card_info else None,
@@ -1675,6 +1703,18 @@ async def get_brew_result(
         }
 
     svg_path, png_path = store.card_paths(brew_id)
+    next_cup_warnings: list[dict[str, str]] = []
+    if record.execution.water_enough_at_end is False and record.execution.status == "completed":
+        next_cup_warnings.append(
+            {
+                "code": "W_LOW_WATER_FOR_NEXT_BREW",
+                "message": (
+                    "水箱水量偏低，冲下一杯前记得顺手加水。"
+                    if eff_lang == "zh"
+                    else "Water tank ran low near the end of this brew; refill before starting the next cup."
+                ),
+            }
+        )
     if render_card:
         card_info = card_service.generate_brew_card(
             record,
@@ -1688,6 +1728,8 @@ async def get_brew_result(
         )
         record.summary = card_info["summary"]
         store.save_brew(record)
+        with contextlib.suppress(Exception):
+            store.prune_card_cache(config.max_cached_cards)
         return {
             "brew_id": record.id,
             "status": record.execution.status,
@@ -1698,6 +1740,8 @@ async def get_brew_result(
             "user_confirmed_finished": record.execution.user_confirmed_finished,
             "initial_mode": record.execution.initial_mode,
             "final_mode": record.execution.final_mode,
+            "final_ui_state": record.execution.final_ui_state,
+            "water_enough_at_end": record.execution.water_enough_at_end,
             "reported_water_ml": record.execution.reported_water_ml,
             "raw_scale_g": record.execution.raw_scale_g,
             "summary": card_info["summary"].model_dump(mode="json"),
@@ -1710,6 +1754,7 @@ async def get_brew_result(
             "png_backend": card_info["png_backend"],
             "warnings": [
                 *result_warnings,
+                *next_cup_warnings,
                 *(
                     [
                         {
@@ -1746,6 +1791,8 @@ async def get_brew_result(
         "user_confirmed_finished": record.execution.user_confirmed_finished,
         "initial_mode": record.execution.initial_mode,
         "final_mode": record.execution.final_mode,
+        "final_ui_state": record.execution.final_ui_state,
+        "water_enough_at_end": record.execution.water_enough_at_end,
         "reported_water_ml": record.execution.reported_water_ml,
         "raw_scale_g": record.execution.raw_scale_g,
         "summary": summary.model_dump(mode="json"),
@@ -1758,6 +1805,7 @@ async def get_brew_result(
         "card_png_path": summary.card_png_path,
         "warnings": [
             *result_warnings,
+            *next_cup_warnings,
             *(
                 [
                     {
@@ -1778,10 +1826,12 @@ def render_journal_card(
     *,
     output_svg: Path | None = None,
     export_png: bool = True,
+    keep_svg: bool | None = None,
+    embed_html: bool = False,
     card_copy: str | None = None,
     lang: Language | None = None,
 ) -> dict[str, Any]:
-    """Synchronously generate/re-render the Brew Result Card for an existing journal entry."""
+    """Synchronously generate/re-render the Brew Result Card (PNG, SVG fallback, or inline embed HTML)."""
     eff_lang = resolve_lang(lang, config.language)
     store = JournalStore(config)
     record = store.get_brew(brew_id)
@@ -1792,10 +1842,66 @@ def render_journal_card(
     if card_copy is not None:
         record.card_copy = card_copy
 
-    default_svg, default_png = store.card_paths(brew_id)
-    svg_path = output_svg if output_svg is not None else default_svg
-    png_path = svg_path.with_suffix(".png") if output_svg is not None else default_png
     telemetry_events = store.read_telemetry(brew_id)
+    if embed_html:
+        summary = card_service.build_brew_summary(
+            record,
+            bean=bean,
+            telemetry_events=telemetry_events,
+            card_copy=card_copy,
+            lang=eff_lang,
+        )
+        text_card = card_service.render_brew_card_text(
+            summary, created_at=record.created_at, lang=eff_lang
+        )
+        if summary.status in ("aborted", "failed"):
+            return {
+                "brew_id": record.id,
+                "status": record.execution.status,
+                "simulated": record.execution.simulated,
+                "summary": summary.model_dump(mode="json"),
+                "text_card": text_card,
+                "card_generated": False,
+                "skipped_reason": f"brew_{summary.status}",
+                "embed_html": None,
+                "output_path": None,
+                "card_png_path": None,
+                "warnings": [],
+            }
+        html_doc = card_service.render_brew_card_embed_html(
+            summary, created_at=record.created_at, lang=eff_lang
+        )
+        if output_svg is not None:
+            output_svg.parent.mkdir(parents=True, exist_ok=True)
+            output_svg.write_text(html_doc, encoding="utf-8")
+        return {
+            "brew_id": record.id,
+            "status": record.execution.status,
+            "simulated": record.execution.simulated,
+            "summary": summary.model_dump(mode="json"),
+            "text_card": text_card,
+            "card_generated": True,
+            "skipped_reason": None,
+            "embed_html": html_doc,
+            "output_path": str(output_svg) if output_svg is not None else None,
+            "card_png_path": summary.card_png_path,
+            "warnings": [],
+        }
+
+    default_svg, default_png = store.card_paths(brew_id)
+    if output_svg is None:
+        svg_path, png_path = default_svg, default_png
+    elif output_svg.suffix.lower() == ".png":
+        png_path = output_svg
+        svg_path = output_svg.with_suffix(".svg")
+    else:
+        svg_path = output_svg
+        png_path = output_svg.with_suffix(".png")
+    eff_keep_svg = (
+        keep_svg
+        if keep_svg is not None
+        else bool(output_svg is not None and output_svg.suffix.lower() == ".svg")
+    )
     card_info = card_service.generate_brew_card(
         record,
         svg_path=svg_path,
@@ -1804,10 +1910,14 @@ def render_journal_card(
         telemetry_events=telemetry_events,
         card_copy=card_copy,
         export_png=export_png,
+        keep_svg=eff_keep_svg,
         lang=eff_lang,
     )
     record.summary = card_info["summary"]
     store.save_brew(record)
+    if output_svg is None:
+        with contextlib.suppress(Exception):
+            store.prune_card_cache(config.max_cached_cards)
     return {
         "brew_id": record.id,
         "status": record.execution.status,

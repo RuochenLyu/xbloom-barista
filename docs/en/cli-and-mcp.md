@@ -50,7 +50,7 @@ Every command supports `--json` (emitting a single `schema_version: "1.0"` JSON 
 | `xbar brew plan <file\|->` | Dry-run the arm-only frame plan (`[8100, 8102, 8104, 8001/8004]`) |
 | `xbar brew load <file\|-> [--transport sim\|ble] [--auto-switch-pro] [--post-brew-mode ...] [--watch N]` | **Arm-only recipe load** (never emits start), verifies arm/grind status, optionally watches live brew completion, logs journal, and restores mode |
 | `xbar brew start [<file\|->] [--bean-file <file\|->] [--goal ...] [--dose N] [--iced --ice-ready] [--auto-switch-pro] [--post-brew-mode ...] [--card-copy "..."] [--background/--foreground] [--again]` | **Opt-in remote brew start (`8002`)**: requires `allow_remote_start = true`; accepts a recipe file or `--bean-file -` for single-shot match + brew, defaults to detached background worker on BLE, enforces 15-min dedup, generates cards, and optionally restores `post_brew_mode` |
-| `xbar brew result <brew_id> [--wait N] [--confirm-finished] [--card/--no-card]` | Query concise live progress or retrieve final `BrewSummary`, text card, and 1080×1080 SVG/PNG card; `--confirm-finished` resolves an `unknown` record after user visual confirmation |
+| `xbar brew result <brew_id> [--wait N] [--confirm-finished] [--card/--no-card]` | Query concise live progress or retrieve final `BrewSummary`, text card, `water_enough_at_end`, and 1080×1080 PNG card (no duplicate SVG by default); `--confirm-finished` resolves an `unknown` record after user visual confirmation |
 | `xbar brew stop` / `xbar brew cancel` | Unloads an armed recipe or sends stop during an active brew (**mid-brew stop is not yet verified on real hardware**; cut power in an emergency) |
 | `xbar preset plan <slots.yaml>` | Validate all 3 slots (`A/B/C`) and compute confirmation `plan_hash` |
 | `xbar preset sync <slots.yaml> --confirm <hash> [--transport sim\|ble]` | Write all 3 slots sequentially with partial-failure reporting (**not yet verified on real hardware**) |
@@ -61,10 +61,10 @@ Every command supports `--json` (emitting a single `schema_version: "1.0"` JSON 
 |---|---|
 | `xbar bean add <file\|->` / `list` / `show <id>` | Manage personal bean profiles in `XBAR_HOME/beans/` |
 | `xbar journal list [--bean <id>] [--include-simulated]` / `show <id>` | Browse brew history (excludes simulated runs by default) |
-| `xbar journal card <brew_id> [-o out.svg] [--png/--no-png] [--card-copy "..."]` | Generate or re-render a 1080×1080 minimal Brew Result Card (SVG/PNG + text card) |
+| `xbar journal card <brew_id> [-o out.png\|.svg\|.html] [--png/--no-png] [--keep-svg] [--embed-html] [--card-copy "..."]` | Generate or re-render a 1080×1080 minimal Brew Result Card (single PNG by default; `--embed-html` outputs self-contained inline HTML; re-renderable anytime from YAML summary) |
 | `xbar journal feedback <brew_id> --notes "..." [--overall 1..5] [--defect ...]` | Record structured balance/defect scores and raw tasting notes |
 | `xbar trace sanitize <raw.jsonl> -o <clean.jsonl>` | Redact serial/firmware bytes while recomputing valid CRC16 for deterministic `replay` |
-| `xbar data init` / `xbar data reindex` | Initialize `XBAR_HOME` or atomically rebuild the portable relative-path SQLite index |
+| `xbar data init` / `xbar data reindex` / `xbar data clean [--keep-cards N] [--prune-telemetry-days N]` | Initialize `XBAR_HOME`, rebuild the portable SQLite index, or prune duplicate SVGs / old cached cards / optional aged raw telemetry |
 
 ---
 
@@ -88,7 +88,8 @@ allow_remote_start = false         # Required for `xbar brew start` / MCP `brew_
 auto_switch_pro = false            # Automatically switch from Preset (auto) to Pro before brewing
 post_brew_mode = "keep"            # Mode after brew finishes: "keep" | "restore" | "auto" | "pro"
 
-# Localization
+# Cache & Localization
+max_cached_cards = 30              # Automatically keep up to N latest PNG cards in cards/ (0 disables pruning; any cup can be re-rendered)
 language = "en"                    # "zh" (default) | "en"
 ```
 

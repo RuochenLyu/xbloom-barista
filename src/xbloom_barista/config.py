@@ -37,6 +37,7 @@ class AppConfig:
     allow_remote_start: bool = False
     auto_switch_pro: bool = False
     post_brew_mode: PostBrewMode = "keep"
+    max_cached_cards: int = 30
 
     @property
     def config_file(self) -> Path:
@@ -278,6 +279,17 @@ def load_config(home_override: str | Path | None = None) -> AppConfig:
             hint='Set `post_brew_mode = "auto"`, `"restore"`, `"pro"`, or `"keep"` in config.toml.',
         )
 
+    max_cards = _parse_optional_int(raw, "max_cached_cards")
+    if max_cards is None:
+        max_cards = 30
+    elif max_cards < 0 or max_cards > 10000:
+        raise XBarError(
+            ErrorCode.E_CONFIG,
+            f"max_cached_cards={max_cards} must be within [0, 10000] (0 disables pruning).",
+            exit_code=ExitCode.STORAGE_OR_CONFIG_ERROR,
+            path="max_cached_cards",
+        )
+
     language = resolve_lang(config_lang=raw.get("language"))
 
     return AppConfig(
@@ -296,6 +308,7 @@ def load_config(home_override: str | Path | None = None) -> AppConfig:
         allow_remote_start=raw_remote,
         auto_switch_pro=raw_auto_pro,
         post_brew_mode=post_brew_mode,  # type: ignore[arg-type]
+        max_cached_cards=max_cards,
     )
 
 

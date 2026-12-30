@@ -34,6 +34,7 @@ from ..domain import spec
 from ..domain.errors import ErrorCode, ExitCode, XBarError
 from ..domain.models import (
     Bean,
+    BrewDecisionRecord,
     BrewExecution,
     BrewRecord,
     CommandPlan,
@@ -442,6 +443,7 @@ async def load_recipe_to_device(
     replay_trace: Path | None = None,
     record_trace: Path | None = None,
     save_journal: bool = True,
+    decision: BrewDecisionRecord | None = None,
     lang: Language | None = None,
 ) -> tuple[TransportKind, bool, dict[str, Any]]:
     """Validate, compile, and load an arm-only recipe onto xBloom Studio.
@@ -468,6 +470,17 @@ async def load_recipe_to_device(
     lock_path = resolve_lock_path(config.home_dir, kind, target_addr)
 
     post_warnings: list[dict[str, Any]] = []
+    if recipe.ice_g and recipe.ice_g > 0:
+        post_warnings.append(
+            {
+                "code": "W_ICE_REQUIRED",
+                "message": (
+                    f"冰手冲配方需在壶底提前放入 {recipe.ice_g}g 冰块再按 ▶ 开冲。"
+                    if eff_lang == "zh"
+                    else f"Flash-iced recipe requires {recipe.ice_g}g ice in the server before pressing ▶."
+                ),
+            }
+        )
     watch_summary = WatchSummary()
     brew_id: str | None = None
     journal_saved = False
@@ -563,6 +576,7 @@ async def load_recipe_to_device(
                             start_command_sent=False,
                             start_mode="manual",
                         ),
+                        decision=decision,
                     )
                     store.save_brew(record)
                     journal_saved = True
@@ -847,8 +861,77 @@ def reconcile_stale_brew_record(
                         jf.unlink()
 
     if changed:
-        store.save_brew(record)
+        store.save_brew_preserving_tasting(record)
     return record
+
+
+def _ephemeral_dedup_path(lock_path: Path) -> Path:
+    """Short-lived per-device dedup ledger used even when `--no-log` disables journal writes."""
+    return lock_path.with_suffix(".recent.json")
+
+
+def _load_ephemeral_starts(lock_path: Path, *, within_s: float = 900.0) -> list[dict[str, Any]]:
+    path = _ephemeral_dedup_path(lock_path)
+    if not path.is_file():
+        return []
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(raw, list):
+            return []
+    except Exception:
+        return []
+    now = time.time()
+    return [
+        e for e in raw if isinstance(e, dict) and 0.0 <= (now - float(e.get("ts", 0.0))) <= within_s
+    ]
+
+
+def _save_ephemeral_starts(lock_path: Path, entries: list[dict[str, Any]]) -> None:
+    path = _ephemeral_dedup_path(lock_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".recent.tmp")
+    tmp.write_text(json.dumps(entries[-20:], ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _upsert_ephemeral_start(
+    lock_path: Path,
+    *,
+    brew_id: str,
+    recipe_id: str,
+    recipe_hash: str,
+    physical_hash: str,
+    bean_id: str | None,
+    dose_g: int,
+    water_ml: int,
+    grind_size: int,
+    simulated: bool,
+    status: str,
+    expected_window_s: float,
+) -> None:
+    entries = [e for e in _load_ephemeral_starts(lock_path) if e.get("brew_id") != brew_id]
+    entries.append(
+        {
+            "brew_id": brew_id,
+            "recipe_id": recipe_id,
+            "recipe_hash": recipe_hash,
+            "physical_hash": physical_hash,
+            "bean_id": bean_id,
+            "dose_g": dose_g,
+            "water_ml": water_ml,
+            "grind_size": grind_size,
+            "simulated": simulated,
+            "status": status,
+            "expected_window_s": expected_window_s,
+            "ts": time.time(),
+        }
+    )
+    _save_ephemeral_starts(lock_path, entries)
+
+
+def _remove_ephemeral_start(lock_path: Path, brew_id: str) -> None:
+    entries = [e for e in _load_ephemeral_starts(lock_path) if e.get("brew_id") != brew_id]
+    _save_ephemeral_starts(lock_path, entries)
 
 
 def _bean_display_name_for_record(store: JournalStore, rec: BrewRecord) -> str:
@@ -875,13 +958,21 @@ def _check_duplicate_start(
     compiled: Any,
     *,
     kind: TransportKind,
+    lock_path: Path | None = None,
     force_again: bool,
     eff_lang: Language,
 ) -> tuple[TransportKind, bool, dict[str, Any]] | None:
-    """Unified, truthful duplicate & active-brew guard for foreground and background starts."""
+    """Unified, truthful duplicate & active-brew guard using physical wire parameters.
+
+    ``--again`` (``force_again=True``) ONLY bypasses a recent *completed* identical cup;
+    active (``brewing``/``paused``) or unresolved ``unknown`` brews are NEVER bypassed by ``--again``.
+    """
+    from ..validation.validator import physical_recipe_hash
+
     simulated = kind != "ble"
     now = datetime.now(UTC)
     boot_time = _system_boot_time_utc()
+    phys_hash = physical_recipe_hash(recipe)
 
     active_or_uncertain = store.find_active_or_uncertain_brew(within_s=900.0, simulated=simulated)
     if active_or_uncertain is not None:
@@ -899,7 +990,17 @@ def _check_duplicate_start(
         if created.tzinfo is None:
             created = created.replace(tzinfo=UTC)
         age_s = max(0.0, (now - created).total_seconds())
-        same_brew = active_or_uncertain.recipe_hash == compiled.recipe_hash and (
+        prev_phys: str | None = None
+        with contextlib.suppress(Exception):
+            prev_phys = physical_recipe_hash(
+                Recipe.model_validate(active_or_uncertain.recipe_snapshot)
+            )
+        if prev_phys is None and active_or_uncertain.decision:
+            prev_phys = active_or_uncertain.decision.physical_hash
+        same_brew = (
+            active_or_uncertain.recipe_hash == compiled.recipe_hash
+            or (prev_phys is not None and prev_phys == phys_hash)
+        ) and (
             recipe.bean_id is None
             or active_or_uncertain.bean_id is None
             or active_or_uncertain.bean_id == recipe.bean_id
@@ -908,20 +1009,19 @@ def _check_duplicate_start(
             blocking = active_or_uncertain
             dedup_reason = "active_brew"
             msg_key = "brew.start.next_step_dedup_active"
-        elif st == "unknown" and not force_again:
+        elif st == "unknown":
             in_window = age_s <= _expected_brew_window_s(active_or_uncertain)
             if in_window or same_brew:
+                # Unresolved unknown cups (in-window OR same-recipe past-window) are NEVER
+                # bypassed by `--again`; user must visually confirm & close via `--confirm-finished`.
                 blocking = active_or_uncertain
-                dedup_reason = "uncertain_brew" if in_window else "recent_same_brew"
-                msg_key = (
-                    "brew.start.next_step_dedup_unknown"
-                    if in_window
-                    else "brew.start.next_step_dedup"
-                )
+                dedup_reason = "uncertain_brew"
+                msg_key = "brew.start.next_step_dedup_unknown"
 
     if blocking is None and not force_again:
         recent_completed = store.find_recent_started_brew(
             compiled.recipe_hash,
+            physical_hash=phys_hash,
             bean_id=recipe.bean_id,
             within_s=900.0,
             simulated=simulated,
@@ -932,35 +1032,135 @@ def _check_duplicate_start(
             dedup_reason = "recent_same_brew"
             msg_key = "brew.start.next_step_dedup"
 
-    if blocking is None:
-        return None
+    if blocking is not None:
+        bean_label = _bean_display_name_for_record(store, blocking)
+        msg = t(msg_key, eff_lang, brew_id=blocking.id, bean_name=bean_label)
+        block_snap: Recipe | None = None
+        with contextlib.suppress(Exception):
+            block_snap = Recipe.model_validate(blocking.recipe_snapshot)
+        block_water = blocking.execution.planned_water_ml or (
+            block_snap.total_pour_water_ml if block_snap else compiled.wire_total_ml
+        )
+        block_grind = (
+            (block_snap.grinder.size if block_snap.grinder.enabled else 0)
+            if block_snap is not None
+            else (recipe.grinder.size if recipe.grinder.enabled else 0)
+        )
+        return (
+            kind,
+            simulated,
+            {
+                "brew_id": blocking.id,
+                "bean_id": blocking.bean_id,
+                "deduplicated": True,
+                "dedup_reason": dedup_reason,
+                "state": blocking.execution.status.upper(),
+                "observed_brew_state": blocking.execution.status.upper(),
+                "recipe_id": blocking.recipe_id,
+                "recipe_hash": blocking.recipe_hash,
+                "physical_hash": physical_recipe_hash(block_snap) if block_snap else phys_hash,
+                "dose_g": block_snap.dose_g if block_snap else recipe.dose_g,
+                "water_ml": block_water,
+                "grind_size": block_grind,
+                "estimated_duration_s": (
+                    block_snap.estimated_pour_time_s if block_snap else recipe.estimated_pour_time_s
+                ),
+                "estimated_total_s": (
+                    block_snap.estimated_brew_time_s if block_snap else recipe.estimated_brew_time_s
+                ),
+                "blocked_request": {
+                    "recipe_id": recipe.id,
+                    "bean_id": recipe.bean_id,
+                    "physical_hash": phys_hash,
+                    "executed": False,
+                },
+                "start_command_sent": False,
+                "brew_started": False,
+                "background_watching": blocking.execution.status in ("brewing", "paused"),
+                "warnings": [{"code": "W_DUPLICATE_START_BLOCKED", "message": msg}],
+                "next_step": msg,
+            },
+        )
 
-    bean_label = _bean_display_name_for_record(store, blocking)
-    msg = t(msg_key, eff_lang, brew_id=blocking.id, bean_name=bean_label)
-    return (
-        kind,
-        simulated,
-        {
-            "brew_id": blocking.id,
-            "bean_id": recipe.bean_id,
-            "deduplicated": True,
-            "dedup_reason": dedup_reason,
-            "state": blocking.execution.status.upper(),
-            "observed_brew_state": blocking.execution.status.upper(),
-            "recipe_id": recipe.id,
-            "recipe_hash": compiled.recipe_hash,
-            "dose_g": recipe.dose_g,
-            "water_ml": compiled.wire_total_ml,
-            "grind_size": recipe.grinder.size if recipe.grinder.enabled else 0,
-            "estimated_duration_s": recipe.estimated_pour_time_s,
-            "estimated_total_s": recipe.estimated_brew_time_s,
-            "start_command_sent": False,
-            "brew_started": False,
-            "background_watching": blocking.execution.status in ("brewing", "paused"),
-            "warnings": [{"code": "W_DUPLICATE_START_BLOCKED", "message": msg}],
-            "next_step": msg,
-        },
-    )
+    # Also check short-lived per-device ephemeral dedup ledger (covers `--no-log` runs!)
+    if lock_path is not None:
+        now_ts = time.time()
+        for entry in reversed(_load_ephemeral_starts(lock_path, within_s=900.0)):
+            if bool(entry.get("simulated")) != simulated:
+                continue
+            est = str(entry.get("status") or "unknown")
+            e_age = max(0.0, now_ts - float(entry.get("ts", 0.0)))
+            e_same = (
+                entry.get("physical_hash") == phys_hash
+                or entry.get("recipe_hash") == compiled.recipe_hash
+            ) and (
+                recipe.bean_id is None
+                or entry.get("bean_id") is None
+                or entry.get("bean_id") == recipe.bean_id
+            )
+            e_reason: str | None = None
+            e_msg_key = "brew.start.next_step_dedup"
+            if est in ("brewing", "paused"):
+                e_reason = "active_brew"
+                e_msg_key = "brew.start.next_step_dedup_active"
+            elif est == "unknown":
+                in_win = e_age <= float(entry.get("expected_window_s", 300.0))
+                if in_win or e_same:
+                    e_reason = "uncertain_brew"
+                    e_msg_key = "brew.start.next_step_dedup_unknown"
+            elif est == "completed" and e_same and not force_again:
+                e_reason = "recent_same_brew"
+                e_msg_key = "brew.start.next_step_dedup"
+            if e_reason is not None:
+                ebid = str(entry.get("brew_id") or "nolog")
+                msg = t(e_msg_key, eff_lang, brew_id=ebid, bean_name=str(entry.get("recipe_id")))
+                return (
+                    kind,
+                    simulated,
+                    {
+                        "brew_id": ebid,
+                        "bean_id": entry.get("bean_id"),
+                        "deduplicated": True,
+                        "dedup_reason": e_reason,
+                        "state": est.upper(),
+                        "observed_brew_state": est.upper(),
+                        "recipe_id": str(entry.get("recipe_id") or recipe.id),
+                        "recipe_hash": str(entry.get("recipe_hash") or compiled.recipe_hash),
+                        "physical_hash": str(entry.get("physical_hash") or phys_hash),
+                        "dose_g": int(entry.get("dose_g") or recipe.dose_g),
+                        "water_ml": int(entry.get("water_ml") or compiled.wire_total_ml),
+                        "grind_size": int(entry.get("grind_size") or 0),
+                        "blocked_request": {
+                            "recipe_id": recipe.id,
+                            "bean_id": recipe.bean_id,
+                            "physical_hash": phys_hash,
+                            "executed": False,
+                        },
+                        "start_command_sent": False,
+                        "brew_started": False,
+                        "background_watching": est in ("brewing", "paused"),
+                        "warnings": [{"code": "W_DUPLICATE_START_BLOCKED", "message": msg}],
+                        "next_step": msg,
+                    },
+                )
+    return None
+
+
+def _ensure_ice_confirmed_if_needed(recipe: Recipe, *, ice_ready: bool) -> None:
+    if recipe.ice_g and recipe.ice_g > 0 and not ice_ready:
+        raise XBarError(
+            ErrorCode.E_SAFETY_POLICY,
+            f"Flash-iced brew requires {recipe.ice_g}g ice in the server before starting.",
+            exit_code=ExitCode.SAFETY_REJECTED,
+            hint=(
+                f"Confirm {recipe.ice_g}g ice is placed in the cup/server, "
+                "then re-run with `--ice-ready` (or `ice_ready: true`)."
+            ),
+            details={
+                "requires_ice_confirmation": True,
+                "ice_g": recipe.ice_g,
+            },
+        )
 
 
 def _ensure_remote_start_allowed(config: AppConfig) -> None:
@@ -991,13 +1191,15 @@ async def _run_brew_start_in_process(
     record_trace: Path | None = None,
     save_journal: bool = True,
     force_again: bool = False,
+    ice_ready: bool = False,
+    decision: BrewDecisionRecord | None = None,
     card_copy: str | None = None,
     export_png: bool = True,
     lang: Language | None = None,
     on_started: Callable[[dict[str, Any]], None] | None = None,
     initiated_at_wall: float | None = None,
 ) -> tuple[TransportKind, bool, dict[str, Any]]:
-    """Core opt-in brew start pipeline: validate -> dedup -> arm -> 8002 -> watch -> summary + card."""
+    """Core opt-in brew start pipeline: validate -> ice gate -> lock + dedup -> arm -> 8002 -> watch -> card."""
     _ensure_remote_start_allowed(config)
     eff_lang = resolve_lang(lang, config.language)
     kind = resolve_transport_name(cli_transport, config)
@@ -1005,20 +1207,9 @@ async def _run_brew_start_in_process(
     eff_post_mode = _resolve_post_brew_mode(post_brew_mode, config)
     target_addr = address or config.device_address
     recipe, compiled, plan = compile_from_raw(raw_recipe, water_source=config.water_source)
+    _ensure_ice_confirmed_if_needed(recipe, ice_ready=ice_ready)
 
     store = JournalStore(config)
-    dup_resp = _check_duplicate_start(
-        config,
-        store,
-        recipe,
-        compiled,
-        kind=kind,
-        force_again=force_again,
-        eff_lang=eff_lang,
-    )
-    if dup_resp is not None:
-        return dup_resp
-
     transport = make_transport(kind, config=config, scenario=scenario, replay_trace=replay_trace)
     recorder = TraceRecorder(record_trace) if record_trace else None
     lock_path = resolve_lock_path(config.home_dir, kind, target_addr)
@@ -1048,6 +1239,21 @@ async def _run_brew_start_in_process(
         eff_watch_s = 1.5
 
     with device_mutex(lock_path):
+        # Authoritative dedup check INSIDE device_mutex prevents concurrent start races
+        dup_resp = _check_duplicate_start(
+            config,
+            store,
+            recipe,
+            compiled,
+            kind=kind,
+            lock_path=lock_path,
+            force_again=force_again,
+            eff_lang=eff_lang,
+        )
+        if dup_resp is not None:
+            if on_started is not None:
+                on_started(dup_resp[2])
+            return dup_resp
         # Clear only stale stop/result files older than this brew request; preserve active stops
         for stale in (stop_file, stop_result_file):
             with contextlib.suppress(OSError):
@@ -1126,10 +1332,28 @@ async def _run_brew_start_in_process(
                         worker_pid=os.getpid(),
                         initial_mode=initial_mode,
                     ),
+                    decision=decision,
                     card_copy=card_copy,
                 )
                 store.save_brew(record)
                 journal_saved = True
+            else:
+                from ..validation.validator import physical_recipe_hash
+
+                _upsert_ephemeral_start(
+                    lock_path,
+                    brew_id=brew_id,
+                    recipe_id=recipe.id,
+                    recipe_hash=compiled.recipe_hash,
+                    physical_hash=physical_recipe_hash(recipe),
+                    bean_id=recipe.bean_id,
+                    dose_g=recipe.dose_g,
+                    water_ml=compiled.wire_total_ml,
+                    grind_size=recipe.grinder.size if recipe.grinder.enabled else 0,
+                    simulated=transport.simulated,
+                    status="unknown",
+                    expected_window_s=max(240.0, float(recipe.estimated_brew_time_s) + 90.0),
+                )
 
             # Emit 8002 on the just-armed session (checks stop_file right before write)
             try:
@@ -1141,15 +1365,15 @@ async def _run_brew_start_in_process(
                     eff_post_mode=eff_post_mode,
                     exc=start_exc,
                 )
+                definite_non_start = not start_exc.details.get(
+                    "brew_may_be_running"
+                ) and start_exc.code in (
+                    ErrorCode.E_SAFETY_POLICY,
+                    ErrorCode.E_DEVICE_REFUSED,
+                    ErrorCode.E_DEVICE_LOW_WATER,
+                    ErrorCode.E_DEVICE_FAULT,
+                )
                 if save_journal and record is not None:
-                    definite_non_start = not start_exc.details.get(
-                        "brew_may_be_running"
-                    ) and start_exc.code in (
-                        ErrorCode.E_SAFETY_POLICY,
-                        ErrorCode.E_DEVICE_REFUSED,
-                        ErrorCode.E_DEVICE_LOW_WATER,
-                        ErrorCode.E_DEVICE_FAULT,
-                    )
                     if definite_non_start:
                         record.execution.start_command_sent = False
                         record.execution.status = (
@@ -1161,7 +1385,9 @@ async def _run_brew_start_in_process(
                     record.execution.final_mode = session.state.mode
                     record.execution.worker_pid = None
                     record.execution.error_message = start_exc.message
-                    store.save_brew(record)
+                    store.save_brew_preserving_tasting(record)
+                elif definite_non_start:
+                    _remove_ephemeral_start(lock_path, brew_id)
                 raise
 
             if save_journal and record is not None:
@@ -1169,7 +1395,24 @@ async def _run_brew_start_in_process(
                 record.execution.start_command_sent = True
                 record.execution.start_mode = "remote"
                 record.execution.acknowledged_opcodes = list(session.state.acknowledged_opcodes)
-                store.save_brew(record)
+                store.save_brew_preserving_tasting(record)
+            else:
+                from ..validation.validator import physical_recipe_hash
+
+                _upsert_ephemeral_start(
+                    lock_path,
+                    brew_id=brew_id,
+                    recipe_id=recipe.id,
+                    recipe_hash=compiled.recipe_hash,
+                    physical_hash=physical_recipe_hash(recipe),
+                    bean_id=recipe.bean_id,
+                    dose_g=recipe.dose_g,
+                    water_ml=compiled.wire_total_ml,
+                    grind_size=recipe.grinder.size if recipe.grinder.enabled else 0,
+                    simulated=transport.simulated,
+                    status=_brew_state_to_record_status(exec_outcome.state),
+                    expected_window_s=max(240.0, float(recipe.estimated_brew_time_s) + 90.0),
+                )
 
             started_payload = {
                 "brew_id": brew_id,
@@ -1230,7 +1473,7 @@ async def _run_brew_start_in_process(
                         record.execution.reported_water_ml = session.state.reported_water_ml
                     if session.state.last_scale_g is not None:
                         record.execution.raw_scale_g = session.state.last_scale_g
-                    store.save_brew(record)
+                    store.save_brew_preserving_tasting(record)
 
             watch_summary = await session.watch_events(
                 duration_s=eff_watch_s,
@@ -1255,6 +1498,22 @@ async def _run_brew_start_in_process(
             observed_state = session.state.brew
             final_reported_water = session.state.reported_water_ml
             final_scale_g = session.state.last_scale_g
+            # Firmware resets 20501 weight_g to 0.0 immediately after 40513 (abort); preserve pre-abort liquid weight
+            if (
+                observed_state == BrewState.ABORTED
+                and (final_scale_g is None or final_scale_g < 5.0)
+                and watch_summary.events
+            ):
+                pre_abort_weights: list[float] = []
+                for ev in watch_summary.events:
+                    if ev.get("cmd") == spec.NOTIFY_BREW_ABANDONED:
+                        break
+                    if ev.get("cmd") in (spec.NOTIFY_WEIGHT_2, spec.NOTIFY_WEIGHT_ALT):
+                        wt = ev.get("weight_g")
+                        if wt is not None and float(wt) >= 5.0:
+                            pre_abort_weights.append(float(wt))
+                if pre_abort_weights:
+                    final_scale_g = pre_abort_weights[-1]
             final_acked = list(session.state.acknowledged_opcodes)
             final_mode = session.state.mode
             final_ui_state = session.state.ui_state
@@ -1312,7 +1571,7 @@ async def _run_brew_start_in_process(
                     record.summary = card_info["summary"]
                     for cw in card_info.get("warnings") or []:
                         post_warnings.append({"code": "W_CARD_EXPORT", "message": cw})
-                    store.save_brew(record)
+                    store.save_brew_preserving_tasting(record)
                     with contextlib.suppress(Exception):
                         store.prune_card_cache(config.max_cached_cards)
                 except Exception as exc:
@@ -1323,6 +1582,23 @@ async def _run_brew_start_in_process(
                             "message": f"Post-brew summary/card update failed: {exc}",
                         }
                     )
+            elif not save_journal:
+                from ..validation.validator import physical_recipe_hash
+
+                _upsert_ephemeral_start(
+                    lock_path,
+                    brew_id=brew_id,
+                    recipe_id=recipe.id,
+                    recipe_hash=compiled.recipe_hash,
+                    physical_hash=physical_recipe_hash(recipe),
+                    bean_id=recipe.bean_id,
+                    dose_g=recipe.dose_g,
+                    water_ml=compiled.wire_total_ml,
+                    grind_size=recipe.grinder.size if recipe.grinder.enabled else 0,
+                    simulated=transport.simulated,
+                    status=_brew_state_to_record_status(observed_state),
+                    expected_window_s=max(240.0, float(recipe.estimated_brew_time_s) + 90.0),
+                )
 
             target_post_mode = _compute_target_post_mode(eff_post_mode, initial_mode)
             if (
@@ -1367,7 +1643,7 @@ async def _run_brew_start_in_process(
                     record.execution.final_mode = final_mode
                     record.execution.final_ui_state = final_ui_state
                     record.execution.post_brew_mode_note = post_brew_mode_note
-                    store.save_brew(record)
+                    store.save_brew_preserving_tasting(record)
         finally:
             await session.close()
             for cw in session.close_warnings:
@@ -1441,6 +1717,8 @@ async def start_brew_on_device(
     record_trace: Path | None = None,
     save_journal: bool = True,
     force_again: bool = False,
+    ice_ready: bool = False,
+    decision: BrewDecisionRecord | None = None,
     card_copy: str | None = None,
     export_png: bool = True,
     lang: Language | None = None,
@@ -1477,13 +1755,18 @@ async def start_brew_on_device(
             record_trace=record_trace,
             save_journal=save_journal,
             force_again=force_again,
+            ice_ready=ice_ready,
+            decision=decision,
             card_copy=card_copy,
             export_png=export_png,
             lang=eff_lang,
         )
 
-    # Pre-validate & check 15-min dedup before spawning background worker
+    # Pre-validate, enforce ice gate & check 15-min dedup before spawning background worker
+    target_addr = address or config.device_address
+    lock_path = resolve_lock_path(config.home_dir, kind, target_addr)
     recipe, compiled, _plan = compile_from_raw(recipe_payload, water_source=config.water_source)
+    _ensure_ice_confirmed_if_needed(recipe, ice_ready=ice_ready)
     store = JournalStore(config)
     dup_resp = _check_duplicate_start(
         config,
@@ -1491,6 +1774,7 @@ async def start_brew_on_device(
         recipe,
         compiled,
         kind=kind,
+        lock_path=lock_path,
         force_again=force_again,
         eff_lang=eff_lang,
     )
@@ -1503,15 +1787,13 @@ async def start_brew_on_device(
     job_file = jobs_dir / f"job_{job_token}.json"
     ready_file = jobs_dir / f"ready_{job_token}.json"
 
-    target_addr = address or config.device_address
-    lock_path = resolve_lock_path(config.home_dir, kind, target_addr)
     stop_file = resolve_stop_file(lock_path)
     initiated_wall = time.time()
 
     job_payload = {
         "raw_recipe": recipe_payload,
         "transport": kind,
-        "address": address,
+        "address": target_addr,
         "auto_switch_pro": eff_auto_switch,
         "post_brew_mode": eff_post_mode,
         "watch_s": watch_s,
@@ -1519,6 +1801,9 @@ async def start_brew_on_device(
         "replay_trace": str(replay_trace) if replay_trace else None,
         "record_trace": str(record_trace) if record_trace else None,
         "save_journal": save_journal,
+        "force_again": force_again,
+        "ice_ready": ice_ready,
+        "decision": decision.model_dump(mode="json") if decision is not None else None,
         "card_copy": card_copy,
         "export_png": export_png,
         "lang": eff_lang,
@@ -1656,7 +1941,7 @@ async def get_brew_result(
             if record.execution.watch_end_reason is None:
                 record.execution.watch_end_reason = "user_confirmed_finished"
             record.execution.worker_pid = None
-            store.save_brew(record)
+            store.save_brew_preserving_tasting(record)
 
     bean: Bean | None = None
     if record.bean_id:

@@ -768,6 +768,272 @@ def allocate_pour_volumes(
     return result
 
 
+def physical_recipe_hash(recipe: Recipe) -> str:
+    """Stable hash of BLE machine wire actions only (excludes id/name/notes/tags/i18n/provenance/ice_g).
+
+    Server ice (`ice_g`) is never sent over BLE, so excluding it ensures toggling ice alone
+    cannot bypass duplicate-start protection for identical machine grind/pour wire frames.
+    """
+    payload = {
+        "dripper": recipe.dripper,
+        "dose_g": int(recipe.dose_g),
+        "ratio_x10": round(float(recipe.ratio) * 10),
+        "grinder": {
+            "enabled": bool(recipe.grinder.enabled),
+            "size": int(recipe.grinder.size or 0) if recipe.grinder.enabled else 0,
+            "rpm": int(recipe.grinder.rpm or 0) if recipe.grinder.enabled else 0,
+        },
+        "pours": [
+            {
+                "volume_ml": int(p.volume_ml),
+                "temperature": p.temperature,
+                "flow_x10": round(float(p.flow_ml_s) * 10),
+                "pattern": p.pattern,
+                "pause_s": int(p.pause_s),
+                "agitate_before": bool(p.agitate_before),
+                "agitate_after": bool(p.agitate_after),
+            }
+            for p in recipe.pours
+        ],
+    }
+    blob = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode(
+        "utf-8"
+    )
+    return "phys:v1:" + hashlib.sha256(blob).hexdigest()[:16]
+
+
+def _surgical_adjust_pours(
+    volumes: list[int],
+    delta_ml: int,
+    *,
+    locked_indices: set[int] | None = None,
+    min_ml: int = spec.POUR_VOLUME_MIN_ML,
+    max_ml: int = spec.POUR_VOLUME_MAX_ML,
+) -> list[int] | None:
+    """Apply a small ``delta_ml`` across non-first, non-locked pours with spare capacity.
+
+    Prefers the largest adjustable pour (tie-break: later pour). Never touches pour 0 (bloom)
+    or indices explicitly locked by user/LLM ``at`` overrides. Returns ``None`` if impossible.
+    """
+    if delta_ml == 0:
+        return list(volumes)
+    locked = set(locked_indices or set())
+    locked.add(0)  # Never silently mutate bloom volume
+    adjustable = [i for i in range(len(volumes)) if i not in locked]
+    if not adjustable:
+        return None
+
+    out = list(volumes)
+    remaining = delta_ml
+    step = 1 if remaining > 0 else -1
+    # Prefer largest volume first, tie-breaking to later pour index
+    order = sorted(adjustable, key=lambda idx: (out[idx], idx), reverse=True)
+    for _ in range(abs(remaining)):
+        placed = False
+        for idx in order:
+            cand = out[idx] + step
+            if min_ml <= cand <= max_ml:
+                out[idx] = cand
+                placed = True
+                break
+        if not placed:
+            return None
+        order = sorted(adjustable, key=lambda idx: (out[idx], idx), reverse=True)
+    return out
+
+
+def _valid_gate_candidates(
+    dose: int,
+    pour_count: int,
+    *,
+    water_source: WaterSource = "tank",
+) -> list[tuple[int, int]]:
+    """Return all ``(ratio_byte, target_ml)`` pairs that pass unambiguous float32 gate & water caps."""
+    water_limit = spec.effective_water_limit_ml(water_source)
+    max_possible = min(water_limit, pour_count * spec.POUR_VOLUME_MAX_ML)
+    out: list[tuple[int, int]] = []
+    for rb in range(int(spec.RATIO_MIN * 10), int(spec.RATIO_MAX * 10) + 1):
+        unambiguous, target = _is_unambiguous_gate(rb, dose)
+        if not unambiguous or target < pour_count or target > max_possible:
+            continue
+        if round((target / dose) * 10) != rb:
+            continue
+        out.append((rb, target))
+    return out
+
+
+def solve_commit_gate_alignment(
+    recipe: Recipe,
+    *,
+    water_source: WaterSource = "tank",
+    ratio_explicit: bool = False,
+    pours_explicit: bool = False,
+    locked_pour_indices: set[int] | None = None,
+    max_shift_ml: int = 2,
+) -> tuple[Recipe, list[str]]:
+    """Surgically align a candidate Recipe onto the firmware float32 commit gate without silent distortion.
+
+    Rules:
+    - If exact recipe already passes L1-L4 + commit gate, return untouched.
+    - When ``ratio_explicit`` is True, lock that ratio_byte (fail cleanly if unencodable or > ``max_shift_ml`` away).
+    - When ``pours_explicit`` is True and ``ratio_explicit`` is False, infer a matching ratio_byte
+      within ``±max_shift_ml`` using non-first, non-locked pour shift only.
+    - When neither is locked (e.g. inherited ratio after scaling), search within ``±max_shift_ml`` of
+      planned total water.
+    - On conflict or unsolvable gap (> ``max_shift_ml``), raise ``E_RECIPE_INCONSISTENT`` with up to
+      two verified compilable fix proposals (``keep_pours`` and ``keep_ratio``).
+    """
+    orig_report = validate_recipe(recipe, water_source=water_source)
+    if orig_report.ok:
+        return recipe, []
+
+    # Non-gate/non-water-sum hard errors (e.g., temp domain, water tank >500mL, grind range) fail immediately
+    gate_codes = {ErrorCode.E_GRIND_COMMIT_GATE.value, ErrorCode.E_WIRE_ROUNDTRIP.value}
+    non_gate_errors = [e for e in orig_report.errors if e.code not in gate_codes]
+    if non_gate_errors:
+        first = non_gate_errors[0]
+        raise XBarError(
+            ErrorCode(first.code)
+            if first.code in ErrorCode._value2member_map_
+            else ErrorCode.E_SCHEMA,
+            first.message,
+            exit_code=ExitCode.VALIDATION_ERROR,
+            path=first.path,
+            hint=first.hint,
+            details={"errors": [e.model_dump() for e in orig_report.errors]},
+        )
+
+    dose = recipe.dose_g
+    orig_vols = [p.volume_ml for p in recipe.pours]
+    orig_total = sum(orig_vols)
+    water_limit = spec.effective_water_limit_ml(water_source)
+    valid_gates = _valid_gate_candidates(dose, len(orig_vols), water_source=water_source)
+    req_rb = round(recipe.ratio * 10)
+
+    def _try_candidate(
+        rb: int, target_ml: int, *, allow_redistribute: bool = False
+    ) -> tuple[Recipe, list[str]] | None:
+        delta = target_ml - orig_total
+        if not allow_redistribute and abs(delta) > max_shift_ml:
+            return None
+        if allow_redistribute:
+            locked = set(locked_pour_indices or set())
+            if locked:
+                unlocked = [i for i in range(len(orig_vols)) if i not in locked]
+                locked_sum = sum(orig_vols[i] for i in locked)
+                rem = target_ml - locked_sum
+                if not unlocked or rem < len(unlocked) * spec.POUR_VOLUME_MIN_ML:
+                    return None
+                if rem > len(unlocked) * spec.POUR_VOLUME_MAX_ML:
+                    return None
+                alloc_u = allocate_pour_volumes([orig_vols[i] for i in unlocked], rem)
+                new_vols = list(orig_vols)
+                for idx_u, vol_u in zip(unlocked, alloc_u, strict=True):
+                    new_vols[idx_u] = vol_u
+            else:
+                new_vols = allocate_pour_volumes(orig_vols, target_ml)
+        else:
+            adj_vols = _surgical_adjust_pours(orig_vols, delta, locked_indices=locked_pour_indices)
+            if adj_vols is None:
+                return None
+            new_vols = adj_vols
+        data = recipe.model_dump()
+        new_ratio = round(rb / 10.0, 1)
+        data["ratio"] = new_ratio
+        adjs: list[str] = []
+        if abs(new_ratio - recipe.ratio) > 1e-6:
+            adjs.append(f"ratio: {recipe.ratio} -> {new_ratio}")
+        for i, (old_v, new_v) in enumerate(zip(orig_vols, new_vols, strict=True)):
+            if old_v != new_v:
+                data["pours"][i]["volume_ml"] = new_v
+                adjs.append(f"pours[{i}].volume_ml: {old_v} -> {new_v} mL")
+        cand = Recipe.model_validate(data)
+        if validate_recipe(cand, water_source=water_source).ok:
+            return cand, adjs
+        return None
+
+    # 1. Try within ±max_shift_ml according to explicit locks.
+    # If BOTH ratio AND pours were explicitly specified and conflict (orig_report.ok was False),
+    # reject loudly with verified fixes instead of silently mutating either constraint!
+    if ratio_explicit and not pours_explicit:
+        exact_gate = [g for g in valid_gates if g[0] == req_rb]
+        if exact_gate:
+            rb, target_ml = exact_gate[0]
+            solved = _try_candidate(rb, target_ml, allow_redistribute=False)
+            if solved is not None:
+                return solved
+    elif not ratio_explicit:
+        # Search valid gates ordered by closeness to current pour total (and ratio if close)
+        ordered = sorted(
+            valid_gates,
+            key=lambda g: (abs(g[1] - orig_total), abs(g[0] - req_rb), (g[0] * dose) % 10 != 0),
+        )
+        for rb, target_ml in ordered:
+            if abs(target_ml - orig_total) > max_shift_ml:
+                break
+            solved = _try_candidate(rb, target_ml, allow_redistribute=False)
+            if solved is not None:
+                return solved
+
+    # 2. Build up to two verified compilable fix suggestions instead of silently distorting the recipe
+    fixes: dict[str, Any] = {}
+    # Fix A: keep_pours (nearest valid ratio_byte to current pour total; respects locked pours)
+    by_pours = sorted(valid_gates, key=lambda g: (abs(g[1] - orig_total), abs(g[0] - req_rb)))
+    for rb, target_ml in by_pours[:6]:
+        delta = target_ml - orig_total
+        cand_vols = _surgical_adjust_pours(orig_vols, delta, locked_indices=locked_pour_indices)
+        if cand_vols is None:
+            if locked_pour_indices:
+                continue
+            cand_vols = allocate_pour_volumes(orig_vols, target_ml)
+        data = recipe.model_dump()
+        data["ratio"] = round(rb / 10.0, 1)
+        for i, v in enumerate(cand_vols):
+            data["pours"][i]["volume_ml"] = v
+        cand = Recipe.model_validate(data)
+        if validate_recipe(cand, water_source=water_source).ok:
+            fix_a: dict[str, Any] = {
+                "ratio": cand.ratio,
+                "total_water_ml": sum(cand_vols),
+                "pours_ml": cand_vols,
+            }
+            if delta != 0:
+                fix_a["adjusted_ml"] = delta
+            fixes["keep_pours"] = fix_a
+            break
+
+    # Fix B: keep_ratio (nearest valid ratio_byte to requested ratio, scaling unlocked pours)
+    desired_ml = min(max(len(orig_vols), round(dose * recipe.ratio)), water_limit)
+    by_ratio = sorted(valid_gates, key=lambda g: (abs(g[0] - req_rb), abs(g[1] - desired_ml)))
+    for rb, target_ml in by_ratio[:6]:
+        solved_r = _try_candidate(rb, target_ml, allow_redistribute=True)
+        if solved_r is not None:
+            cand_r, _ = solved_r
+            fixes["keep_ratio"] = {
+                "ratio": cand_r.ratio,
+                "total_water_ml": cand_r.total_pour_water_ml,
+                "pours_ml": [p.volume_ml for p in cand_r.pours],
+            }
+            break
+
+    raise XBarError(
+        ErrorCode.E_RECIPE_INCONSISTENT,
+        (
+            f"Pour total ({orig_total} mL) and ratio (1:{recipe.ratio:g} for {dose}g) cannot align "
+            f"onto the firmware float32 commit gate within ±{max_shift_ml} mL."
+        ),
+        exit_code=ExitCode.VALIDATION_ERROR,
+        hint="Pick one of the verified fixes in `details.fixes` (`keep_pours` or `keep_ratio`) and retry.",
+        details={
+            "dose_g": dose,
+            "requested_ratio": recipe.ratio,
+            "pour_total_ml": orig_total,
+            "max_shift_ml": max_shift_ml,
+            "fixes": fixes,
+        },
+    )
+
+
 def normalize_recipe(
     recipe: Recipe,
     *,

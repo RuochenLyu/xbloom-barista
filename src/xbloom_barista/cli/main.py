@@ -29,7 +29,13 @@ from ..domain.errors import ErrorCode, ExitCode, XBarError
 from ..domain.models import Recipe, TastingBalance
 from ..i18n import Language, resolve_lang, t
 from ..knowledge_base.loader import KnowledgeBase
-from ..services import brew_service, community_service, journal_service, recipe_service
+from ..services import (
+    brew_service,
+    community_service,
+    decision_service,
+    journal_service,
+    recipe_service,
+)
 from ..storage.journal import JournalStore
 from ..transport.replay import sanitize_trace_file
 
@@ -249,18 +255,29 @@ def cmd_doctor(
 
 @app.command("context")
 def cmd_context(
-    bean: str | None = typer.Option(None, "--bean", help="指定豆子 ID 以聚合历史与推荐配方。"),
+    bean: str | None = typer.Option(None, "--bean", help="指定豆子 ID 以聚合历史与菜单/配方。"),
     bean_file: str | None = typer.Option(
         None, "--bean-file", help="一步去重建档的豆子 YAML/JSON 文件路径或 '-'（stdin）。"
     ),
-    goal: str | None = typer.Option(
-        None, "--goal", help="风味偏好目标: balanced | sweet | bright | body"
+    menu: bool = typer.Option(
+        False,
+        "--menu",
+        help="大模型咖啡师模式：返回无打分偏置的全量兼容冲煮菜单、参数级历史、基线与跨豆喝感原话。",
     ),
-    dose: int | None = typer.Option(None, "--dose", help="目标粉量（克，默认 15g）。"),
-    iced: bool = typer.Option(False, "--iced", help="优先推荐并生成冰手冲方案。"),
+    dripper: str | None = typer.Option(
+        None, "--dripper", help="配合 --menu 筛选滤杯: omni | other | xpod | all。"
+    ),
+    no_grinder: bool = typer.Option(
+        False, "--no-grinder", help="配合 --menu 使用：仅列出免研磨（外置磨豆机）方案。"
+    ),
+    goal: str | None = typer.Option(
+        None, "--goal", help="旧模式风味偏好目标: balanced | sweet | bright | body"
+    ),
+    dose: int | None = typer.Option(None, "--dose", help="旧模式目标粉量（克，默认 15g）。"),
+    iced: bool = typer.Option(False, "--iced", help="旧模式优先推荐并生成冰手冲方案。"),
     include_simulated: bool = typer.Option(False, "--include-simulated", help="包含模拟冲煮记录。"),
     verbose: bool = typer.Option(
-        False, "--verbose", help="返回完整推荐列表、完整配方 JSON 与设备约束（默认精简输出）。"
+        False, "--verbose", help="返回完整历史/备选信息（默认精简输出）。"
     ),
     lang: str | None = typer.Option(None, "--lang", help="输出语言: zh | en"),
     as_json: bool = typer.Option(False, "--json", help="输出结构化 JSON 信封。"),
@@ -269,6 +286,44 @@ def cmd_context(
         cfg = load_config()
         eff_lang = _eff_lang(cfg, lang)
         raw_bean = recipe_service.read_recipe_raw(bean_file) if bean_file is not None else None
+        if menu:
+            if goal is not None or dose is not None or iced:
+                raise XBarError(
+                    ErrorCode.E_SCHEMA,
+                    "--goal, --dose, and --iced cannot be used with --menu; the LLM picks method, hot/iced, and dose directly from the menu.",
+                    exit_code=ExitCode.VALIDATION_ERROR,
+                )
+            if dripper is not None and dripper.strip().lower() not in (
+                "omni",
+                "other",
+                "xpod",
+                "all",
+            ):
+                raise XBarError(
+                    ErrorCode.E_SCHEMA,
+                    f"Invalid --dripper '{dripper}'. Allowed: omni | other | xpod | all.",
+                    exit_code=ExitCode.VALIDATION_ERROR,
+                )
+            ctx = journal_service.build_menu_context(
+                cfg,
+                bean_id=bean,
+                raw_bean=raw_bean,
+                dripper=dripper,
+                grinder_enabled=not no_grinder,
+                include_simulated=include_simulated,
+                verbose=verbose,
+                lang=eff_lang,
+            )
+            warnings = ctx.pop("input_warnings", [])
+            _emit(command="context", ok=True, as_json=as_json, data=ctx, warnings=warnings)
+            return
+
+        if dripper is not None or no_grinder:
+            raise XBarError(
+                ErrorCode.E_SCHEMA,
+                "--dripper and --no-grinder require --menu.",
+                exit_code=ExitCode.VALIDATION_ERROR,
+            )
         norm_goal = goal.strip().lower() if goal else None
         if norm_goal is not None and norm_goal not in ("balanced", "sweet", "bright", "body"):
             raise XBarError(
@@ -722,10 +777,75 @@ def cmd_recipe_schema() -> None:
 # ---------------------------------------------------------------------------
 @brew_app.command("plan")
 def cmd_brew_plan(
-    source: str = typer.Argument(..., help="配方 YAML/JSON 文件路径，或 '-' 从 stdin 读取。"),
+    source: str | None = typer.Argument(
+        None, help="配方 YAML/JSON 文件路径，或 '-' 从 stdin 读取；使用 --request 时省略。"
+    ),
+    request: str | None = typer.Option(
+        None,
+        "--request",
+        help="大模型咖啡师决策 YAML/JSON 路径或 '-'（预演校验并冻结 plan_id，不连机、不写日志）。",
+    ),
     water_source: str | None = typer.Option(None, "--water-source"),
+    lang: str | None = typer.Option(None, "--lang", help="输出语言: zh | en"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
+    try:
+        if (source is None) == (request is None):
+            raise XBarError(
+                ErrorCode.E_SCHEMA,
+                "Provide exactly one of `<recipe>` or `--request <file|->`.",
+                exit_code=ExitCode.VALIDATION_ERROR,
+            )
+        if request is not None:
+            cfg = load_config()
+            eff_lang = _eff_lang(cfg, lang)
+            eff_ws = water_source if water_source in ("tank", "plumbed", "unknown") else None
+            if water_source is not None and eff_ws is None:
+                raise XBarError(
+                    ErrorCode.E_SCHEMA,
+                    f"Invalid --water-source '{water_source}'. Allowed: tank | plumbed | unknown.",
+                    exit_code=ExitCode.VALIDATION_ERROR,
+                )
+            raw_req = recipe_service.read_recipe_raw(request)
+            resolved = decision_service.resolve_request(
+                cfg,
+                raw_req,
+                water_source=eff_ws,  # type: ignore[arg-type]
+                lang=eff_lang,
+            )
+            plan_path = decision_service.save_frozen_plan(
+                cfg,
+                resolved,
+                raw_req,
+                water_source=eff_ws,  # type: ignore[arg-type]
+            )
+            pub = resolved.to_public_dict(lang=eff_lang)
+            data = {
+                "plan_id": resolved.plan_id,
+                "plan_path": str(plan_path),
+                "resolved": pub,
+                "recipe": resolved.recipe.model_dump(mode="json"),
+                "contains_start_opcode": False,
+            }
+            summary = (
+                f"已冻结预览方案 {resolved.plan_id}：{pub['method_name']} ({resolved.compact_params})"
+                if eff_lang == "zh"
+                else f"Frozen preview plan {resolved.plan_id}: {pub['method_name']} ({resolved.compact_params})"
+            )
+            _emit(
+                command="brew.plan",
+                ok=True,
+                as_json=as_json,
+                data=data,
+                warnings=resolved.warnings,
+                human_summary=summary,
+            )
+            return
+    except Exception as exc:
+        _handle_error("brew.plan", exc, as_json=as_json)
+        return
+
+    assert source is not None
     _run_recipe_compile(
         command="brew.plan",
         source=source,
@@ -737,7 +857,15 @@ def cmd_brew_plan(
 
 @brew_app.command("load")
 def cmd_brew_load(
-    source: str = typer.Argument(..., help="配方 YAML/JSON 文件路径，或 '-' 从 stdin 读取。"),
+    source: str | None = typer.Argument(
+        None, help="配方 YAML/JSON 文件路径，或 '-' 从 stdin 读取；使用 --request / --plan 时省略。"
+    ),
+    request: str | None = typer.Option(
+        None, "--request", help="大模型咖啡师决策 YAML/JSON 路径或 '-'（严格仅上膛，永不发 8002）。"
+    ),
+    plan: str | None = typer.Option(
+        None, "--plan", help="使用 `xbar brew plan --request` 冻结的 plan_id 仅上膛。"
+    ),
     transport: str | None = typer.Option(None, "--transport", help="传输层: sim | ble | replay"),
     address: str | None = typer.Option(None, "--address"),
     auto_switch_pro: bool | None = typer.Option(
@@ -765,7 +893,25 @@ def cmd_brew_load(
     try:
         cfg = load_config()
         eff_lang = _eff_lang(cfg, lang)
-        raw = recipe_service.read_recipe_raw(source)
+        chosen = sum(x is not None for x in (source, request, plan))
+        if chosen != 1:
+            raise XBarError(
+                ErrorCode.E_SCHEMA,
+                "Provide exactly one of `<recipe>`, `--request <file|->`, or `--plan <plan_id>`.",
+                exit_code=ExitCode.VALIDATION_ERROR,
+            )
+        resolved_plan: decision_service.ResolvedPlan | None = None
+        if request is not None:
+            raw_req = recipe_service.read_recipe_raw(request)
+            resolved_plan = decision_service.resolve_request(cfg, raw_req, lang=eff_lang)
+            raw = resolved_plan.recipe.model_dump(mode="json")
+        elif plan is not None:
+            resolved_plan = decision_service.load_frozen_plan(cfg, plan)
+            raw = resolved_plan.recipe.model_dump(mode="json")
+        else:
+            assert source is not None
+            raw = recipe_service.read_recipe_raw(source)
+
         kind, simulated, result = asyncio.run(
             brew_service.load_recipe_to_device(
                 cfg,
@@ -779,9 +925,12 @@ def cmd_brew_load(
                 replay_trace=replay_trace,
                 record_trace=record_trace,
                 save_journal=not no_journal,
+                decision=resolved_plan.to_decision_record() if resolved_plan else None,
                 lang=eff_lang,
             )
         )
+        if resolved_plan is not None:
+            result["resolved"] = resolved_plan.to_public_dict(lang=eff_lang)
         tag = t("brew.load.tag_sim" if simulated else "brew.load.tag_ble", eff_lang)
         summary = t(
             "brew.load.summary",
@@ -795,6 +944,10 @@ def cmd_brew_load(
             readback_grind=result["readback_grind"],
             next_step=result["next_step"],
         )
+        out_warns = [
+            *(resolved_plan.warnings if resolved_plan else []),
+            *list(result.get("warnings") or []),
+        ]
         _emit(
             command="brew.load",
             ok=True,
@@ -802,7 +955,7 @@ def cmd_brew_load(
             transport=kind,
             simulated=simulated,
             data=result,
-            warnings=result.get("warnings") or [],
+            warnings=out_warns,
             human_summary=summary,
         )
     except Exception as exc:
@@ -813,7 +966,15 @@ def cmd_brew_load(
 def cmd_brew_start(
     source: str | None = typer.Argument(
         None,
-        help="配方 YAML/JSON 文件路径，或 '-' 从 stdin 读取；使用 --bean-file 一步直冲时可省略。",
+        help="配方 YAML/JSON 文件路径，或 '-' 从 stdin 读取；使用 --request / --plan / --bean-file 时省略。",
+    ),
+    request: str | None = typer.Option(
+        None,
+        "--request",
+        help="大模型咖啡师决策 YAML/JSON 路径或 '-'（选基底+局部覆盖或自定义配方，合成校验后直接开冲）。",
+    ),
+    plan: str | None = typer.Option(
+        None, "--plan", help="执行 `xbar brew plan --request` 冻结的 plan_id（不重新选方）。"
     ),
     bean: Path | None = typer.Option(
         None, "--bean", help="可选：顺带建档并关联的豆子 YAML/JSON 文件（配合配方路径使用）。"
@@ -821,7 +982,7 @@ def cmd_brew_start(
     bean_file: str | None = typer.Option(
         None,
         "--bean-file",
-        help="一步直冲：传入豆子 YAML/JSON 路径或 '-'，自动建档、匹配方案并直接开冲（省去额外一次 context 往返）。",
+        help="旧模式一步直冲：传入豆子 YAML/JSON 路径或 '-'，按内置打分器匹配并开冲。",
     ),
     goal: str | None = typer.Option(
         None, "--goal", help="配合 --bean-file 使用的口味偏好: balanced | sweet | bright | body"
@@ -831,7 +992,7 @@ def cmd_brew_start(
     ),
     iced: bool = typer.Option(False, "--iced", help="配合 --bean-file 使用：优先匹配冰手冲方案。"),
     ice_ready: bool = typer.Option(
-        False, "--ice-ready", help="配合 --bean-file --iced 使用：确认壶底已按方案放好冰块。"
+        False, "--ice-ready", help="冰手冲确认：确认壶底已按方案放好冰块。"
     ),
     card_copy: str | None = typer.Option(
         None, "--card-copy", help="可选：面向普通用户的预计风味一句话（写入结果卡，用“预计…”）。"
@@ -878,16 +1039,51 @@ def cmd_brew_start(
         eff_lang = _eff_lang(cfg, lang)
         matched_bean: dict[str, Any] | None = None
         matched_plan: dict[str, Any] | None = None
+        resolved_plan: decision_service.ResolvedPlan | None = None
         ctx_warnings: list[dict[str, Any]] = []
         raw_bean: dict[str, Any] | None = None
+        eff_ice_ready = ice_ready
+        eff_card_copy = card_copy
 
-        if bean_file is not None:
-            if source is not None:
+        chosen = sum(x is not None for x in (source, request, plan, bean_file))
+        if chosen != 1:
+            raise XBarError(
+                ErrorCode.E_SCHEMA,
+                "Provide exactly one of `<recipe>`, `--request <file|->`, `--plan <plan_id>`, or `--bean-file <file|->`.",
+                exit_code=ExitCode.VALIDATION_ERROR,
+            )
+
+        if request is not None or plan is not None:
+            if bean is not None or goal is not None or dose is not None or iced:
                 raise XBarError(
                     ErrorCode.E_SCHEMA,
-                    "Do not pass both a recipe source and --bean-file; use --bean with a recipe source, or --bean-file alone.",
+                    "--bean, --goal, --dose, and --iced cannot be combined with --request or --plan.",
                     exit_code=ExitCode.VALIDATION_ERROR,
                 )
+            brew_service._ensure_remote_start_allowed(cfg)
+            brew_service._resolve_post_brew_mode(post_brew_mode, cfg)
+            if request is not None:
+                raw_req = recipe_service.read_recipe_raw(request)
+                resolved_plan = decision_service.resolve_request(
+                    cfg,
+                    raw_req,
+                    ice_ready_override=ice_ready if ice_ready else None,
+                    card_copy_override=card_copy,
+                    lang=eff_lang,
+                )
+            else:
+                assert plan is not None
+                resolved_plan = decision_service.load_frozen_plan(
+                    cfg,
+                    plan,
+                    ice_ready_override=ice_ready if ice_ready else None,
+                    card_copy_override=card_copy,
+                )
+            ctx_warnings.extend(resolved_plan.warnings)
+            raw = resolved_plan.recipe.model_dump(mode="json")
+            eff_ice_ready = resolved_plan.ice_ready
+            eff_card_copy = resolved_plan.card_copy
+        elif bean_file is not None:
             if bean is not None:
                 raise XBarError(
                     ErrorCode.E_SCHEMA,
@@ -897,7 +1093,7 @@ def cmd_brew_start(
             if ice_ready and not iced:
                 raise XBarError(
                     ErrorCode.E_SCHEMA,
-                    "--ice-ready requires --iced.",
+                    "--ice-ready requires --iced when using --bean-file.",
                     exit_code=ExitCode.VALIDATION_ERROR,
                 )
             brew_service._ensure_remote_start_allowed(cfg)
@@ -934,7 +1130,7 @@ def cmd_brew_start(
                     ErrorCode.E_SAFETY_POLICY,
                     f"Flash-iced brew requires {ice_g}g ice in the server before starting.",
                     exit_code=ExitCode.SAFETY_REJECTED,
-                    hint=f"Confirm {ice_g}g ice is placed in the cup/server, then re-run with `--ice-ready` (or run `xbar brew start {matched_plan['recipe_path']}`).",
+                    hint=f"Confirm {ice_g}g ice is placed in the cup/server, then re-run with `--ice-ready` (or run `xbar brew start {matched_plan['recipe_path']} --ice-ready`).",
                     details={
                         "requires_ice_confirmation": True,
                         "ice_g": ice_g,
@@ -943,16 +1139,11 @@ def cmd_brew_start(
                 )
             raw = recipe_service.read_recipe_raw(str(matched_plan["recipe_path"]))
         else:
-            if source is None:
+            assert source is not None
+            if goal is not None or dose is not None or iced:
                 raise XBarError(
                     ErrorCode.E_SCHEMA,
-                    "Provide either a recipe file path (or '-') or --bean-file <path|->.",
-                    exit_code=ExitCode.VALIDATION_ERROR,
-                )
-            if goal is not None or dose is not None or iced or ice_ready:
-                raise XBarError(
-                    ErrorCode.E_SCHEMA,
-                    "--goal, --dose, --iced, and --ice-ready only apply when using --bean-file (use `xbar recipe scale` or `xbar context` for an explicit recipe file).",
+                    "--goal, --dose, and --iced only apply when using --bean-file (use `--request` or `xbar recipe scale` for custom recipes).",
                     exit_code=ExitCode.VALIDATION_ERROR,
                 )
             raw = recipe_service.read_recipe_raw(source)
@@ -976,11 +1167,15 @@ def cmd_brew_start(
                 record_trace=record_trace,
                 save_journal=not no_journal,
                 force_again=again,
-                card_copy=card_copy,
+                ice_ready=eff_ice_ready,
+                decision=resolved_plan.to_decision_record() if resolved_plan else None,
+                card_copy=eff_card_copy,
                 export_png=export_png,
                 lang=eff_lang,
             )
         )
+        if resolved_plan is not None:
+            result["resolved"] = resolved_plan.to_public_dict(lang=eff_lang)
         if matched_bean is not None:
             result["bean"] = matched_bean
         if matched_plan is not None:
@@ -1004,10 +1199,10 @@ def cmd_brew_start(
         if result.get("text_card"):
             summary = f"{summary}\n\n{result['text_card']}"
         out_warnings = [*ctx_warnings, *list(result.get("warnings") or [])]
-        if card_copy:
-            is_ascii_copy = card_copy.isascii()
-            if (not is_ascii_copy and len(card_copy.strip()) > 34) or (
-                is_ascii_copy and len(card_copy.strip()) > 60
+        if eff_card_copy:
+            is_ascii_copy = eff_card_copy.isascii()
+            if (not is_ascii_copy and len(eff_card_copy.strip()) > 34) or (
+                is_ascii_copy and len(eff_card_copy.strip()) > 60
             ):
                 out_warnings.append(
                     {
@@ -1407,31 +1602,53 @@ def cmd_journal_feedback(
     brew_id: str = typer.Argument(...),
     notes: str = typer.Option(..., "--notes", help="自然语言品鉴原话。"),
     overall: int | None = typer.Option(None, "--overall", min=1, max=5),
-    acidity: int = typer.Option(0, "--acidity", min=-2, max=2),
-    sweetness: int = typer.Option(0, "--sweetness", min=-2, max=2),
-    bitterness: int = typer.Option(0, "--bitterness", min=-2, max=2),
-    body: int = typer.Option(0, "--body", min=-2, max=2),
-    defect: list[str] = typer.Option(
-        [], "--defect", help="可重复的缺陷标签（如 sour, bitter, astringent, channeling）。"
+    acidity: int | None = typer.Option(None, "--acidity", min=-2, max=2),
+    sweetness: int | None = typer.Option(None, "--sweetness", min=-2, max=2),
+    bitterness: int | None = typer.Option(None, "--bitterness", min=-2, max=2),
+    body: int | None = typer.Option(None, "--body", min=-2, max=2),
+    defect: list[str] | None = typer.Option(
+        None, "--defect", help="可重复的缺陷标签（如 sour, bitter, astringent, channeling）。"
     ),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
     try:
         cfg = load_config()
+        explicit_bal = {
+            k: v
+            for k, v in {
+                "acidity": acidity,
+                "sweetness": sweetness,
+                "bitterness": bitterness,
+                "body": body,
+            }.items()
+            if v is not None
+        }
         payload = {
             "overall": overall,
-            "balance": TastingBalance(
-                acidity=acidity, sweetness=sweetness, bitterness=bitterness, body=body
-            ).model_dump(),
-            "defects": defect,
+            "balance": TastingBalance(**explicit_bal).model_dump(),
+            "defects": defect or [],
             "raw_feedback": notes,
         }
-        updated = journal_service.record_tasting_feedback(cfg, brew_id, payload)
+        updated = journal_service.record_tasting_feedback(
+            cfg,
+            brew_id,
+            payload,
+            explicit_balance_keys=set(explicit_bal.keys()),
+            explicit_defects=(defect is not None),
+        )
+        # Do not echo raw hardware identifiers (device_serial) in routine feedback output
+        data_out = {
+            "brew_id": updated.id,
+            "bean_id": updated.bean_id,
+            "recipe_id": updated.recipe_id,
+            "status": updated.execution.status,
+            "tasting": updated.tasting.model_dump(mode="json") if updated.tasting else None,
+        }
         _emit(
             command="journal.feedback",
             ok=True,
             as_json=as_json,
-            data=updated.model_dump(mode="json"),
+            data=data_out,
         )
     except Exception as exc:
         _handle_error("journal.feedback", exc, as_json=as_json)

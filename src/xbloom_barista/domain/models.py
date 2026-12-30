@@ -361,8 +361,12 @@ class Recipe(StrictModel):
 
     @property
     def estimated_brew_time_s(self) -> int:
-        """Estimated total wall time from start (8002) to enjoy (40512), including grinding."""
-        grind_time = 38 if self.grinder.enabled else 0
+        """Estimated total wall time from start (8002) to enjoy (40512), including RPM-scaled grinding."""
+        if not self.grinder.enabled:
+            return self.estimated_pour_time_s
+        rpm = self.grinder.rpm or 100
+        # Calibrated across real xBloom Studio runs (60–120 RPM): grind + 3.5s arm transition + pre-grind settle
+        grind_time = round((self.dose_g / 15.0) * (2050.0 / rpm) + 6.5)
         return grind_time + self.estimated_pour_time_s
 
     def localized_name(self, lang: str = "zh") -> str:
@@ -618,6 +622,19 @@ class BrewExecution(StrictModel):
     post_brew_mode_note: str | None = None
 
 
+class BrewDecisionRecord(StrictModel):
+    """Structured provenance for an LLM/barista brew decision."""
+
+    base: str | None = None
+    root: str | None = None
+    root_grind_size: int | None = None
+    intent: Literal["new", "repeat", "adjust", "explore"] = "new"
+    why: str | None = None
+    confirm_outliers: list[str] = Field(default_factory=list)
+    diff: str | None = None
+    physical_hash: str | None = None
+
+
 class BrewRecord(StrictModel):
     schema_version: Literal[1, 2] = 2
     id: str = Field(..., min_length=1, max_length=128, pattern=SAFE_ID_PATTERN.pattern)
@@ -629,6 +646,7 @@ class BrewRecord(StrictModel):
     recipe_snapshot: dict[str, Any]
     compiled_summary: dict[str, Any]
     execution: BrewExecution
+    decision: BrewDecisionRecord | None = None
     card_copy: str | None = None
     summary: BrewSummary | None = None
     tasting: TastingFeedback | None = None

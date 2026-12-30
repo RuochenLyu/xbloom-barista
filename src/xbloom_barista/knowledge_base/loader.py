@@ -48,16 +48,34 @@ _PROCESS_SYNONYMS: dict[str, tuple[str, ...]] = {
         "coferment",
         "carbonic-maceration",
         "carbonic maceration",
+        "yeast-ferment",
+        "yeast",
+        "enzyme",
+        "enzymatic",
         "cm",
         "厌氧",
         "热冲击",
         "碳酸浸渍",
+        "酵素",
+        "酵母",
+        "酒桶",
+        "蜜酿",
         "特殊处理",
+    ),
+    "infused": (
+        "infused",
+        "floral-infused",
+        "窨制",
+        "鲜花窨",
+        "花香窨",
         "增味",
+        "浸香",
     ),
     "wet_hulled": ("wet-hulled", "wet hulled", "giling basah", "湿刨"),
     "decaf": ("decaf", "ea decaf", "swiss water", "低因"),
 }
+
+_SPECIALTY_PROCESSES: frozenset[str] = frozenset({"anaerobic", "infused", "decaf", "wet_hulled"})
 
 _ZH_DOMAIN_TERMS: tuple[str, ...] = (
     "极浅烘",
@@ -72,6 +90,9 @@ _ZH_DOMAIN_TERMS: tuple[str, ...] = (
     "红蜜",
     "黑蜜",
     "厌氧",
+    "酵素",
+    "酵母",
+    "窨制",
     "碳酸浸渍",
     "热冲击",
     "湿刨",
@@ -213,6 +234,66 @@ def _recipe_is_iced(recipe: Recipe) -> bool:
 
 def _word_tokens(text: str) -> set[str]:
     return set(re.findall(r"[a-z0-9]{2,}|[\u4e00-\u9fff]{2,}", text.lower()))
+
+
+_PATTERN_ABBR: dict[str, str] = {
+    "center": "C",
+    "spiral": "S",
+    "circular": "O",
+}
+
+
+def format_recipe_compact_params(
+    recipe: Recipe,
+    *,
+    include_dripper: bool = False,
+    lang: Language = "zh",
+) -> str:
+    """Compact single-line recipe spec shared by `context --menu` and `cups` brew history.
+
+    Example: ``15g 1:16|54@100|45/65/70/60|65/92/92/90|45/15/15/0|3.0|S S O C``
+    """
+    ratio_s = f"{recipe.ratio:g}"
+    head = f"{recipe.dose_g}g 1:{ratio_s}"
+    if include_dripper or recipe.dripper != "omni":
+        head = f"{recipe.dripper} {head}"
+    if recipe.ice_g:
+        ice_unit = "g冰" if lang == "zh" else "g ice"
+        head = f"{head}+{recipe.ice_g}{ice_unit}"
+    grind_s = (
+        f"{recipe.grinder.size}@{recipe.grinder.rpm}"
+        if (recipe.grinder.enabled and recipe.grinder.size is not None)
+        else "nogrind"
+    )
+    vols = "/".join(str(p.volume_ml) for p in recipe.pours)
+    temps = "/".join(str(p.temperature) for p in recipe.pours)
+    pauses = "/".join(str(p.pause_s) for p in recipe.pours)
+    flows_raw = [f"{p.flow_ml_s:g}" for p in recipe.pours]
+    flows = flows_raw[0] if len(set(flows_raw)) == 1 else "/".join(flows_raw)
+    pats: list[str] = []
+    for p in recipe.pours:
+        ch = _PATTERN_ABBR.get(p.pattern, p.pattern[:1].upper())
+        if p.agitate_before:
+            ch = "~" + ch
+        if p.agitate_after:
+            ch = ch + "~"
+        pats.append(ch)
+    return f"{head}|{grind_s}|{vols}|{temps}|{pauses}|{flows}|{' '.join(pats)}"
+
+
+def _recipe_menu_group(item: IndexedRecipe) -> str:
+    r = item.recipe
+    if _recipe_is_iced(r):
+        return "iced"
+    if item.source_kind == "archetype":
+        return "archetypes"
+    if "/drippers/" in item.entry_id:
+        return "drippers"
+    if "/origins/" in item.entry_id:
+        return "origins"
+    if r.id.startswith("recipe-1-"):
+        return "ratios"
+    return "methods"
 
 
 class KnowledgeBase:
@@ -565,12 +646,24 @@ class KnowledgeBase:
                 roast_compatible = False
                 mismatches.append("generic_for_dark_bean")
 
-            # 2. Exact processing method match
+            # 2. Exact processing method match (specialty processes take priority over origin)
             if bean_procs:
                 overlap = bean_procs & rec_procs
-                if overlap:
-                    bonus = 20 if ("decaf" in overlap or "wet_hulled" in overlap) else 16
-                    score += bonus
+                bean_spec = bean_procs & _SPECIALTY_PROCESSES
+                if bean_spec:
+                    spec_overlap = bean_spec & rec_procs
+                    if spec_overlap:
+                        extra_base = 6 if (overlap - bean_spec) else 0
+                        score += 24 + extra_base
+                        reasons.append(f"process:{','.join(sorted(overlap))}")
+                    elif overlap:
+                        # Plain base process (e.g. washed) alone must not drown out a specialty process
+                        mismatches.append("specialty_process_unmatched")
+                    elif rec_procs:
+                        score -= 10
+                        mismatches.append("process_mismatch")
+                elif overlap:
+                    score += 16
                     reasons.append(f"process:{','.join(sorted(overlap))}")
                 elif rec_procs:
                     score -= 6
@@ -779,6 +872,109 @@ class KnowledgeBase:
             lang=normalize_lang(lang),
             limit=limit,
         )
+
+    def build_menu(
+        self,
+        *,
+        dripper: str | None = "omni",
+        grinder_enabled: bool = True,
+        water_source: str = "tank",
+        lang: str = DEFAULT_LANGUAGE,
+    ) -> dict[str, Any]:
+        """Build an unbiased, byte-compact method menu of ALL hardware-compatible recipes.
+
+        Applies ONLY hard physical compatibility filters (dripper, grinder mode, water cap).
+        Zero bean scoring, zero ranking bias, fixed deterministic group ordering so the LLM
+        can see every compatible brewing method equally.
+        """
+        eff_lang = normalize_lang(lang)
+        water_cap = spec.effective_water_limit_ml(water_source)
+        drip_req = (dripper or "omni").strip().lower()
+        show_all_drippers = drip_req == "all"
+
+        compatible: list[IndexedRecipe] = []
+        for item in self._load_indexed_recipes():
+            r = item.recipe
+            if not show_all_drippers and r.dripper != drip_req:
+                continue
+            if grinder_enabled and not r.grinder.enabled:
+                continue
+            if not grinder_enabled and r.grinder.enabled:
+                continue
+            if r.planned_water_ml > water_cap:
+                continue
+            compatible.append(item)
+
+        group_order = (
+            ("ratios", "methods", "origins", "archetypes", "iced", "drippers")
+            if show_all_drippers
+            else ("ratios", "methods", "origins", "archetypes", "iced")
+        )
+        group_titles = (
+            {
+                "ratios": "比例基准",
+                "methods": "流派与名家技法",
+                "origins": "产区与处理法专项",
+                "archetypes": "通用原型",
+                "iced": "冰手冲",
+                "drippers": "滤杯专项",
+            }
+            if eff_lang == "zh"
+            else {
+                "ratios": "Ratio Baselines",
+                "methods": "Brewing Methods & Champions",
+                "origins": "Origins & Processes",
+                "archetypes": "Starter Archetypes",
+                "iced": "Flash-Iced",
+                "drippers": "Dripper Specific",
+            }
+        )
+
+        grouped: dict[str, list[IndexedRecipe]] = {g: [] for g in group_order}
+        for item in compatible:
+            g = _recipe_menu_group(item)
+            if g not in grouped:
+                grouped["methods"].append(item)
+            else:
+                grouped[g].append(item)
+
+        lines: list[str] = []
+        group_counts: dict[str, int] = {}
+        for g in group_order:
+            items = sorted(grouped[g], key=lambda x: x.recipe.id)
+            if not items:
+                continue
+            group_counts[g] = len(items)
+            lines.append(f"# {group_titles[g]}")
+            for item in items:
+                r = item.recipe
+                params_s = format_recipe_compact_params(
+                    r, include_dripper=show_all_drippers, lang=eff_lang
+                )
+                label = r.localized_method_name(eff_lang) or r.localized_name(eff_lang)
+                flags: list[str] = []
+                tags_low = {t.lower() for t in r.tags}
+                if "manual-bypass" in tags_low or "bypass" in tags_low:
+                    flags.append("[需手兑]" if eff_lang == "zh" else "[manual-bypass]")
+                if any(p.volume_ml > 127 for p in r.pours):
+                    flags.append("[>127mL]")
+                flag_prefix = "".join(flags)
+                label_out = f"{flag_prefix}{label}"
+                lines.append(f"{r.id}|{params_s}|{label_out}")
+
+        cols = (
+            "id|粉量 比例|研磨@转速|水量|温度|停顿|流速|轨迹|方法"
+            if eff_lang == "zh"
+            else "id|dose ratio|grind@rpm|pours|temps|pauses|flow|patterns|method"
+        )
+        return {
+            "dripper": drip_req,
+            "grinder_enabled": grinder_enabled,
+            "count": len(compatible),
+            "groups": group_counts,
+            "cols": cols,
+            "text": "\n".join(lines),
+        }
 
     @staticmethod
     def _extract_metadata(

@@ -17,6 +17,7 @@ from typing import Any
 
 from ..config import load_config
 from ..domain.errors import ErrorCode, XBarError
+from ..domain.models import BrewDecisionRecord
 from . import brew_service
 
 
@@ -39,6 +40,9 @@ async def _run_job(job_path: Path) -> None:
             signaled = True
             _atomic_write_json(ready_file, {"ok": True, "data": payload})
 
+    raw_decision = job.get("decision")
+    decision = BrewDecisionRecord.model_validate(raw_decision) if raw_decision else None
+
     try:
         await brew_service._run_brew_start_in_process(
             cfg,
@@ -52,7 +56,9 @@ async def _run_job(job_path: Path) -> None:
             replay_trace=Path(job["replay_trace"]) if job.get("replay_trace") else None,
             record_trace=Path(job["record_trace"]) if job.get("record_trace") else None,
             save_journal=bool(job.get("save_journal", True)),
-            force_again=True,  # Dedup already checked in parent before spawn
+            force_again=bool(job.get("force_again", False)),
+            ice_ready=bool(job.get("ice_ready", False)),
+            decision=decision,
             card_copy=job.get("card_copy"),
             export_png=bool(job.get("export_png", True)),
             lang=job.get("lang"),

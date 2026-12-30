@@ -332,6 +332,27 @@ def test_two_stage_recommender_anti_regression_matrix() -> None:
     for rec in salv_recs:
         assert not any(reason.startswith("origin:el") for reason in rec["reasons"])
 
+    # 6. Specialty processes (anaerobic / enzyme / floral-infused) MUST beat plain origin-washed recipes
+    ana_eth = kb.recommend_recipes(
+        origin="埃塞俄比亚", process="低温慢速水洗厌氧", roast_level="light", dripper="omni"
+    )
+    assert ana_eth[0]["id"] == "recipe-anaerobic-washed-clean-four-pour"
+
+    enz_eth = kb.recommend_recipes(
+        origin="埃塞俄比亚", process="酵素水洗", roast_level="light", dripper="omni"
+    )
+    assert enz_eth[0]["id"] == "recipe-anaerobic-washed-clean-four-pour"
+
+    inf_eth = kb.recommend_recipes(
+        origin="埃塞俄比亚", process="水洗+鲜花窨制", roast_level="light", dripper="omni"
+    )
+    assert inf_eth[0]["id"] == "recipe-samo-bloom-low-temp-aroma"
+
+    plain_eth = kb.recommend_recipes(
+        origin="埃塞俄比亚", process="水洗", roast_level="light", dripper="omni"
+    )
+    assert plain_eth[0]["id"] == "recipe-ethiopia-yirgacheffe-floral"
+
 
 def test_community_converter_rejects_missing_fields_over9_and_non_studio() -> None:
     import pytest

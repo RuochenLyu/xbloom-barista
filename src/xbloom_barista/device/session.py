@@ -178,6 +178,7 @@ class DeviceSession:
         self._abandoned_seq = 0
         self._brew_start_seq = 0
         self._fault_seq = 0
+        self._cup_water_active = False
         self._inbound_frame_count = 0
         self._session_started_monotonic = time.monotonic()
         self._last_handshake_at: float | None = None
@@ -230,6 +231,7 @@ class DeviceSession:
         self._abandoned_seq = 0
         self._brew_start_seq = 0
         self._fault_seq = 0
+        self._cup_water_active = False
         self._inbound_frame_count = 0
         self._session_started_monotonic = time.monotonic()
         self._last_handshake_at = None
@@ -1263,6 +1265,9 @@ class DeviceSession:
         execute_frame = xbloom_adapter.build_execute_frame()
         prev_start_seq = self._brew_start_seq
         acknowledged = False
+        # Start fresh water tracking for this cup so any leftover IDLE 40523 value never leaks across cups
+        self._cup_water_active = False
+        self.state.reported_water_ml = None
 
         try:
             await self._send_and_await_ack(
@@ -1998,7 +2003,11 @@ class DeviceSession:
             self.state.water_enough = bool(ev["water_enough"])
         elif cmd == spec.NOTIFY_MACHINE_ACTIVITY and "activity" in ev:
             act = int(ev["activity"])
+            prev_brew_state = self.state.brew
             self.state.apply_activity(act)
+            if prev_brew_state != BrewState.BREWING and self.state.brew == BrewState.BREWING:
+                self._cup_water_active = False
+                self.state.reported_water_ml = None
             if act == spec.ACTIVITY_HELD_CODE:
                 self._event_clock += 1
                 self._last_armed_31_tick = self._event_clock
@@ -2019,6 +2028,9 @@ class DeviceSession:
                     self._notify_activity_waiters()
         elif cmd in (40502, spec.NOTIFY_BLOOM):
             if self.state.brew not in (BrewState.COMPLETED, BrewState.ABORTED, BrewState.REJECTED):
+                if self.state.brew != BrewState.BREWING:
+                    self._cup_water_active = False
+                    self.state.reported_water_ml = None
                 self.state.brew = BrewState.BREWING
             self._brew_start_seq += 1
             self._notify_activity_waiters()
@@ -2037,7 +2049,25 @@ class DeviceSession:
             )
             if vol is not None:
                 with contextlib.suppress(TypeError, ValueError):
-                    self.state.reported_water_ml = float(vol)
+                    v = float(vol)
+                    prev = self.state.reported_water_ml
+                    # Reset cleanly while IDLE/ARMED; once BREWING starts, initialize on first
+                    # positive sample of THIS cup and preserve peak across post-abort 0.0 resets.
+                    if self.state.brew in (BrewState.IDLE, BrewState.ARMED):
+                        self._cup_water_active = False
+                        self.state.reported_water_ml = v
+                    elif self.state.brew == BrewState.BREWING:
+                        if not self._cup_water_active:
+                            if v > 0.0:
+                                self._cup_water_active = True
+                                self.state.reported_water_ml = v
+                        elif v > 0.0:
+                            self.state.reported_water_ml = max(prev or 0.0, v)
+                    else:
+                        if prev is None:
+                            self.state.reported_water_ml = v
+                        elif v > 0.0:
+                            self.state.reported_water_ml = max(prev, v)
         elif cmd in (spec.NOTIFY_WEIGHT_2, spec.NOTIFY_WEIGHT_ALT):
             wt = next(
                 (ev[k] for k in ("weight_g", "weight") if ev.get(k) is not None),

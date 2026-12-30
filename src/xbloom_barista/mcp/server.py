@@ -22,7 +22,13 @@ from ..config import load_config, resolve_transport_name
 from ..domain.errors import ErrorCode, ExitCode, XBarError
 from ..i18n import resolve_lang
 from ..knowledge_base.loader import KnowledgeBase
-from ..services import brew_service, community_service, journal_service, recipe_service
+from ..services import (
+    brew_service,
+    community_service,
+    decision_service,
+    journal_service,
+    recipe_service,
+)
 
 
 def _dump(payload: dict[str, Any]) -> str:
@@ -147,31 +153,99 @@ def build_mcp_server() -> Any:
         return _run_sync(_impl)
 
     @mcp.tool()
+    def brew_plan(
+        request_yaml: str,
+        water_source: str | None = None,
+        lang: str | None = None,
+    ) -> str:
+        """离线预演大模型咖啡师决策并冻结不可变 plan_id（不连机、不写日志、永不发 8002）/ Preview & freeze barista brew decision."""
+
+        def _impl() -> dict[str, Any]:
+            cfg = load_config()
+            eff_lang = resolve_lang(lang, cfg.language)
+            eff_ws = water_source if water_source in ("tank", "plumbed", "unknown") else None
+            if water_source is not None and eff_ws is None:
+                raise XBarError(
+                    ErrorCode.E_SCHEMA,
+                    f"Invalid water_source '{water_source}'. Allowed: tank | plumbed | unknown.",
+                    exit_code=ExitCode.VALIDATION_ERROR,
+                )
+            raw_req = recipe_service.parse_recipe_text(request_yaml)
+            resolved = decision_service.resolve_request(
+                cfg,
+                raw_req,
+                water_source=eff_ws,  # type: ignore[arg-type]
+                lang=eff_lang,
+            )
+            plan_path = decision_service.save_frozen_plan(
+                cfg,
+                resolved,
+                raw_req,
+                water_source=eff_ws,  # type: ignore[arg-type]
+            )
+            return {
+                "ok": True,
+                "plan_id": resolved.plan_id,
+                "plan_path": str(plan_path),
+                "resolved": resolved.to_public_dict(lang=eff_lang),
+                "recipe": resolved.recipe.model_dump(mode="json"),
+                "contains_start_opcode": False,
+                "warnings": resolved.warnings,
+            }
+
+        return _run_sync(_impl)
+
+    @mcp.tool()
     async def brew_load(
-        recipe_yaml: str,
+        recipe_yaml: str | None = None,
+        request_yaml: str | None = None,
+        plan_id: str | None = None,
         transport: str | None = None,
         auto_switch_pro: bool | None = None,
         lang: str | None = None,
     ) -> str:
-        """向 xBloom Studio 推送仅上膛配方（永不自动启动热水，需机身物理确认）/ Arm-only recipe load."""
+        """向 xBloom Studio 推送仅上膛配方（永不自动启动热水，需机身物理确认；支持 recipe_yaml / request_yaml / plan_id）/ Arm-only recipe load."""
 
         async def _impl() -> dict[str, Any]:
             cfg = load_config()
             eff_lang = resolve_lang(lang, cfg.language)
-            raw = recipe_service.parse_recipe_text(recipe_yaml)
+            chosen = sum(x is not None for x in (recipe_yaml, request_yaml, plan_id))
+            if chosen != 1:
+                raise XBarError(
+                    ErrorCode.E_SCHEMA,
+                    "Provide exactly one of recipe_yaml, request_yaml, or plan_id.",
+                    exit_code=ExitCode.VALIDATION_ERROR,
+                )
+            resolved_plan: decision_service.ResolvedPlan | None = None
+            if request_yaml is not None:
+                raw_req = recipe_service.parse_recipe_text(request_yaml)
+                resolved_plan = decision_service.resolve_request(cfg, raw_req, lang=eff_lang)
+                raw = resolved_plan.recipe.model_dump(mode="json")
+            elif plan_id is not None:
+                resolved_plan = decision_service.load_frozen_plan(cfg, plan_id)
+                raw = resolved_plan.recipe.model_dump(mode="json")
+            else:
+                assert recipe_yaml is not None
+                raw = recipe_service.parse_recipe_text(recipe_yaml)
             kind, simulated, result = await brew_service.load_recipe_to_device(
                 cfg,
                 raw,
                 cli_transport=transport,
                 auto_switch_pro=auto_switch_pro,
+                decision=resolved_plan.to_decision_record() if resolved_plan else None,
                 lang=eff_lang,
             )
+            if resolved_plan is not None:
+                result["resolved"] = resolved_plan.to_public_dict(lang=eff_lang)
             return {
                 "ok": True,
                 "transport": kind,
                 "simulated": simulated,
                 "data": result,
-                "warnings": result.get("warnings") or [],
+                "warnings": [
+                    *(resolved_plan.warnings if resolved_plan else []),
+                    *(result.get("warnings") or []),
+                ],
             }
 
         return await _run_async(_impl)
@@ -180,6 +254,8 @@ def build_mcp_server() -> Any:
     async def brew_start(
         recipe_yaml: str | None = None,
         bean_yaml: str | None = None,
+        request_yaml: str | None = None,
+        plan_id: str | None = None,
         goal: str | None = None,
         dose_g: int | None = None,
         iced: bool = False,
@@ -192,7 +268,7 @@ def build_mcp_server() -> Any:
         background: bool | None = None,
         lang: str | None = None,
     ) -> str:
-        """可选远程自动开冲（需 XBAR_HOME/config.toml 开启 allow_remote_start=true 且用户当轮明确要求；支持只传 bean_yaml 一步匹配直冲）/ Opt-in remote brew start (8002)."""
+        """可选远程自动开冲（需 XBAR_HOME/config.toml 开启 allow_remote_start=true 且用户当轮明确要求；支持 request_yaml / plan_id / recipe_yaml / bean_yaml）/ Opt-in remote brew start (8002)."""
 
         async def _impl() -> dict[str, Any]:
             cfg = load_config()
@@ -201,20 +277,60 @@ def build_mcp_server() -> Any:
             eff_bg = (eff_kind == "ble") if background is None else background
             matched_bean: dict[str, Any] | None = None
             matched_plan: dict[str, Any] | None = None
+            resolved_plan: decision_service.ResolvedPlan | None = None
             ctx_warnings: list[dict[str, Any]] = []
             raw_bean: dict[str, Any] | None = None
+            eff_ice_ready = ice_ready
+            eff_card_copy = card_copy
 
-            if recipe_yaml is None:
+            if request_yaml is not None or plan_id is not None:
+                if (
+                    (request_yaml is not None and plan_id is not None)
+                    or recipe_yaml is not None
+                    or bean_yaml is not None
+                    or goal is not None
+                    or dose_g is not None
+                    or iced
+                ):
+                    raise XBarError(
+                        ErrorCode.E_SCHEMA,
+                        "request_yaml / plan_id are mutually exclusive with recipe_yaml, bean_yaml, goal, dose_g, and iced.",
+                        exit_code=ExitCode.VALIDATION_ERROR,
+                    )
+                brew_service._ensure_remote_start_allowed(cfg)
+                brew_service._resolve_post_brew_mode(post_brew_mode, cfg)
+                if request_yaml is not None:
+                    raw_req = recipe_service.parse_recipe_text(request_yaml)
+                    resolved_plan = decision_service.resolve_request(
+                        cfg,
+                        raw_req,
+                        ice_ready_override=ice_ready if ice_ready else None,
+                        card_copy_override=card_copy,
+                        lang=eff_lang,
+                    )
+                else:
+                    assert plan_id is not None
+                    resolved_plan = decision_service.load_frozen_plan(
+                        cfg,
+                        plan_id,
+                        ice_ready_override=ice_ready if ice_ready else None,
+                        card_copy_override=card_copy,
+                    )
+                ctx_warnings = list(resolved_plan.warnings)
+                raw_recipe = resolved_plan.recipe.model_dump(mode="json")
+                eff_ice_ready = resolved_plan.ice_ready
+                eff_card_copy = resolved_plan.card_copy
+            elif recipe_yaml is None:
                 if bean_yaml is None:
                     raise XBarError(
                         ErrorCode.E_SCHEMA,
-                        "Provide either recipe_yaml or bean_yaml.",
+                        "Provide one of request_yaml, plan_id, recipe_yaml, or bean_yaml.",
                         exit_code=ExitCode.VALIDATION_ERROR,
                     )
                 if ice_ready and not iced:
                     raise XBarError(
                         ErrorCode.E_SCHEMA,
-                        "ice_ready=true requires iced=true.",
+                        "ice_ready=true requires iced=true when using bean_yaml.",
                         exit_code=ExitCode.VALIDATION_ERROR,
                     )
                 brew_service._ensure_remote_start_allowed(cfg)
@@ -264,10 +380,10 @@ def build_mcp_server() -> Any:
                     )
                 raw_recipe = recipe_service.read_recipe_raw(str(matched_plan["recipe_path"]))
             else:
-                if goal is not None or dose_g is not None or iced or ice_ready:
+                if goal is not None or dose_g is not None or iced:
                     raise XBarError(
                         ErrorCode.E_SCHEMA,
-                        "goal, dose_g, iced, and ice_ready only apply when recipe_yaml is omitted (single-shot bean_yaml mode).",
+                        "goal, dose_g, and iced only apply when recipe_yaml is omitted (single-shot bean_yaml mode).",
                         exit_code=ExitCode.VALIDATION_ERROR,
                     )
                 raw_recipe = recipe_service.parse_recipe_text(recipe_yaml)
@@ -282,9 +398,13 @@ def build_mcp_server() -> Any:
                 post_brew_mode=post_brew_mode,
                 background=eff_bg,
                 force_again=again,
-                card_copy=card_copy,
+                ice_ready=eff_ice_ready,
+                decision=resolved_plan.to_decision_record() if resolved_plan else None,
+                card_copy=eff_card_copy,
                 lang=eff_lang,
             )
+            if resolved_plan is not None:
+                result["resolved"] = resolved_plan.to_public_dict(lang=eff_lang)
             if matched_bean is not None:
                 result["bean"] = matched_bean
             if matched_plan is not None:
@@ -370,18 +490,58 @@ def build_mcp_server() -> Any:
     def get_brew_context(
         bean_id: str | None = None,
         bean_yaml: str | None = None,
+        menu: bool = False,
+        dripper: str | None = None,
+        grinder_enabled: bool = True,
         goal: str | None = None,
         dose_g: int | None = None,
         iced: bool = False,
+        include_simulated: bool = False,
         verbose: bool = False,
         lang: str | None = None,
     ) -> str:
-        """一步建档（可选）并返回设备就绪状态、可直接开冲的已校验方案 plan 与备选方案 / Assemble AI barista context & validated brew plan."""
+        """一步建档（可选）并返回设备就绪状态与上下文；menu=true 返回大模型咖啡师全量无偏置菜单、参数级历史与跨豆喝感 / Assemble AI barista context."""
 
         def _impl() -> dict[str, Any]:
             cfg = load_config()
             eff_lang = resolve_lang(lang, cfg.language)
             raw_bean = recipe_service.parse_recipe_text(bean_yaml) if bean_yaml else None
+            if menu:
+                if goal is not None or dose_g is not None or iced:
+                    raise XBarError(
+                        ErrorCode.E_SCHEMA,
+                        "goal, dose_g, and iced cannot be combined with menu=true.",
+                        exit_code=ExitCode.VALIDATION_ERROR,
+                    )
+                if dripper is not None and dripper.strip().lower() not in (
+                    "omni",
+                    "other",
+                    "xpod",
+                    "all",
+                ):
+                    raise XBarError(
+                        ErrorCode.E_SCHEMA,
+                        f"Invalid dripper '{dripper}'. Allowed: omni | other | xpod | all.",
+                        exit_code=ExitCode.VALIDATION_ERROR,
+                    )
+                ctx = journal_service.build_menu_context(
+                    cfg,
+                    bean_id=bean_id,
+                    raw_bean=raw_bean,
+                    dripper=dripper,
+                    grinder_enabled=grinder_enabled,
+                    include_simulated=include_simulated,
+                    verbose=verbose,
+                    lang=eff_lang,
+                )
+                ctx_warnings = ctx.pop("input_warnings", [])
+                return {"ok": True, **ctx, "warnings": ctx_warnings}
+            if dripper is not None or not grinder_enabled:
+                raise XBarError(
+                    ErrorCode.E_SCHEMA,
+                    "dripper and grinder_enabled=false require menu=true.",
+                    exit_code=ExitCode.VALIDATION_ERROR,
+                )
             norm_goal = goal.strip().lower() if goal else None
             if norm_goal is not None and norm_goal not in ("balanced", "sweet", "bright", "body"):
                 raise XBarError(
@@ -396,10 +556,12 @@ def build_mcp_server() -> Any:
                 goal=norm_goal,  # type: ignore[arg-type]
                 dose_g=dose_g,
                 iced=iced,
+                include_simulated=include_simulated,
                 verbose=verbose,
                 lang=eff_lang,
             )
-            return {"ok": True, **ctx}
+            ctx_warnings = ctx.pop("input_warnings", [])
+            return {"ok": True, **ctx, "warnings": ctx_warnings}
 
         return _run_sync(_impl)
 
@@ -540,31 +702,44 @@ def build_mcp_server() -> Any:
         brew_id: str,
         notes: str,
         overall: int | None = None,
-        acidity: int = 0,
-        sweetness: int = 0,
-        bitterness: int = 0,
-        body: int = 0,
+        acidity: int | None = None,
+        sweetness: int | None = None,
+        bitterness: int | None = None,
+        body: int | None = None,
         defects: list[str] | None = None,
     ) -> str:
         """记录一杯手冲的品鉴反馈并更新日志 / Record structured tasting feedback for a brew."""
 
         def _impl() -> dict[str, Any]:
+            explicit_bal = {
+                k: v
+                for k, v in {
+                    "acidity": acidity,
+                    "sweetness": sweetness,
+                    "bitterness": bitterness,
+                    "body": body,
+                }.items()
+                if v is not None
+            }
             updated = journal_service.record_tasting_feedback(
                 load_config(),
                 brew_id,
                 {
                     "overall": overall,
-                    "balance": {
-                        "acidity": acidity,
-                        "sweetness": sweetness,
-                        "bitterness": bitterness,
-                        "body": body,
-                    },
+                    "balance": explicit_bal,
                     "defects": defects or [],
                     "raw_feedback": notes,
                 },
+                explicit_balance_keys=set(explicit_bal.keys()),
+                explicit_defects=(defects is not None),
             )
-            return {"ok": True, "brew": updated.model_dump(mode="json")}
+            return {
+                "ok": True,
+                "brew_id": updated.id,
+                "bean_id": updated.bean_id,
+                "status": updated.execution.status,
+                "tasting": updated.tasting.model_dump(mode="json") if updated.tasting else None,
+            }
 
         return _run_sync(_impl)
 

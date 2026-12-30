@@ -8,6 +8,7 @@ merge conflicts, while retaining fast structured lookup via ``index.sqlite3``.
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import json
 import os
 import secrets
@@ -52,6 +53,64 @@ def _validate_safe_id(value: str, label: str) -> str:
     return cleaned
 
 
+def _normalize_process_canonical(proc: str | None) -> str | None:
+    """Normalize bilingual coffee processing names so '水洗' and 'washed' deduplicate cleanly."""
+    if not proc:
+        return None
+    s = " ".join(proc.strip().lower().split())
+    if not s:
+        return None
+    alias_map = {
+        "水洗": "washed",
+        "washed": "washed",
+        "日晒": "natural",
+        "日曬": "natural",
+        "natural": "natural",
+        "蜜处理": "honey",
+        "蜜處理": "honey",
+        "honey": "honey",
+        "红蜜": "red honey",
+        "紅蜜": "red honey",
+        "red honey": "red honey",
+        "黄蜜": "yellow honey",
+        "黃蜜": "yellow honey",
+        "yellow honey": "yellow honey",
+        "黑蜜": "black honey",
+        "black honey": "black honey",
+        "白蜜": "white honey",
+        "white honey": "white honey",
+        "厌氧水洗": "anaerobic washed",
+        "厭氧水洗": "anaerobic washed",
+        "anaerobic washed": "anaerobic washed",
+        "厌氧日晒": "anaerobic natural",
+        "厭氧日曬": "anaerobic natural",
+        "anaerobic natural": "anaerobic natural",
+        "厌氧": "anaerobic",
+        "anaerobic": "anaerobic",
+        "湿刨": "wet-hulled",
+        "wet-hulled": "wet-hulled",
+        "wet hulled": "wet-hulled",
+    }
+    return alias_map.get(s, s)
+
+
+@contextlib.contextmanager
+def brew_record_lock(config: AppConfig, brew_id: str) -> Iterator[None]:
+    """Cross-process exclusive lock for mutating a single brew YAML + SQLite row safely."""
+    safe_id = _validate_safe_id(brew_id, "brew_id")
+    locks_dir = config.home_dir / ".locks"
+    locks_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = locks_dir / f"brew_{safe_id}.lock"
+    fh = lock_path.open("a+", encoding="utf-8")
+    try:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        yield
+    finally:
+        with contextlib.suppress(Exception):
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+        fh.close()
+
+
 class JournalStore:
     def __init__(self, config: AppConfig) -> None:
         self.config = config
@@ -71,7 +130,7 @@ class JournalStore:
 
     @contextlib.contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
-        conn = sqlite3.connect(self.config.index_db)
+        conn = sqlite3.connect(self.config.index_db, timeout=15.0)
         conn.row_factory = sqlite3.Row
         try:
             with conn:
@@ -138,10 +197,64 @@ class JournalStore:
                     simulated INTEGER NOT NULL,
                     status TEXT NOT NULL,
                     overall INTEGER,
+                    has_feedback INTEGER NOT NULL DEFAULT 0,
                     path TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS meta (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
                 );
                 """
             )
+        # Transactional write-locked migration & retryable backfill for legacy SQLite indexes
+        conn = sqlite3.connect(self.config.index_db, timeout=15.0, isolation_level=None)
+        conn.row_factory = sqlite3.Row
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                cols = {r[1] for r in conn.execute("PRAGMA table_info(brews)").fetchall()}
+                added_col = False
+                if "has_feedback" not in cols:
+                    conn.execute(
+                        "ALTER TABLE brews ADD COLUMN has_feedback INTEGER NOT NULL DEFAULT 0"
+                    )
+                    added_col = True
+                meta_row = conn.execute(
+                    "SELECT value FROM meta WHERE key = 'has_feedback_backfilled'"
+                ).fetchone()
+                needs_backfill = added_col or (meta_row is None) or (meta_row["value"] != "1")
+                if needs_backfill:
+                    rows = list(conn.execute("SELECT id, path FROM brews").fetchall())
+                    all_ok = True
+                    for row in rows:
+                        resolved = self._from_index_path(row["path"])
+                        if resolved is None:
+                            all_ok = False
+                            continue
+                        try:
+                            rec = BrewRecord.model_validate(self._read_yaml(resolved))
+                            has_fb = (
+                                1
+                                if (rec.tasting and (rec.tasting.raw_feedback or "").strip())
+                                else 0
+                            )
+                            conn.execute(
+                                "UPDATE brews SET has_feedback = ? WHERE id = ?",
+                                (has_fb, row["id"]),
+                            )
+                        except Exception:
+                            all_ok = False
+                    if all_ok:
+                        conn.execute(
+                            "INSERT OR REPLACE INTO meta (key, value) VALUES ('has_feedback_backfilled', '1')"
+                        )
+                conn.execute("COMMIT")
+            except Exception:
+                with contextlib.suppress(Exception):
+                    conn.execute("ROLLBACK")
+                raise
+        finally:
+            conn.close()
 
     # ------------------------------------------------------------------
     # Beans
@@ -178,15 +291,25 @@ class JournalStore:
         name: str,
         roaster: str | None = None,
         roast_date: Any = None,
+        process: str | None = None,
+        warnings_out: list[dict[str, Any]] | None = None,
     ) -> Bean | None:
-        """Find an existing bean by normalized (name, roaster, roast_date) for deduplication."""
+        """Find an existing bean by normalized (name, roaster, roast_date, process) for deduplication.
+
+        Normalizes bilingual process aliases ('水洗' == 'washed') and avoids merging conflicting
+        processes or conflicting roast dates. When roast_date is omitted while multiple dated
+        batches exist, matches the most recent batch and emits ``W_BEAN_UNDATED_MATCHED_LATEST``
+        instead of spawning duplicate undated bean records on repeated bag scans.
+        """
         target_name = " ".join(name.strip().lower().split())
         target_roaster = " ".join(roaster.strip().lower().split()) if roaster else None
+        target_proc = _normalize_process_canonical(process)
         target_date = (
             roast_date.isoformat()
             if hasattr(roast_date, "isoformat")
             else (str(roast_date) if roast_date else None)
         )
+        candidates: list[Bean] = []
         for existing in self.list_beans():
             ex_name = " ".join(existing.name.strip().lower().split())
             if ex_name != target_name:
@@ -196,11 +319,78 @@ class JournalStore:
             )
             if target_roaster and ex_roaster and target_roaster != ex_roaster:
                 continue
+            ex_proc = _normalize_process_canonical(existing.process)
+            if target_proc and ex_proc and target_proc != ex_proc:
+                continue
             ex_date = existing.roast_date.isoformat() if existing.roast_date else None
             if target_date and ex_date and target_date != ex_date:
                 continue
-            return existing
-        return None
+            candidates.append(existing)
+        if not candidates:
+            return None
+        if len(candidates) == 1:
+            return candidates[0]
+        if target_date:
+            exact_dated = [
+                b for b in candidates if b.roast_date and b.roast_date.isoformat() == target_date
+            ]
+            if len(exact_dated) == 1:
+                return exact_dated[0]
+            return None
+        # Undated re-scan with multiple existing batches -> match the latest batch (never split memory)
+        candidates.sort(
+            key=lambda b: (
+                b.roast_date.isoformat() if b.roast_date else "",
+                b.created_at.isoformat() if b.created_at else "",
+            ),
+            reverse=True,
+        )
+        latest = candidates[0]
+        if warnings_out is not None:
+            warnings_out.append(
+                {
+                    "code": "W_BEAN_UNDATED_MATCHED_LATEST",
+                    "message": (
+                        f"Roast date omitted while {len(candidates)} batches of '{name}' exist; "
+                        f"matched latest batch '{latest.id}' (roast_date={latest.roast_date})."
+                    ),
+                }
+            )
+        return latest
+
+    def list_same_name_beans(
+        self,
+        *,
+        name: str,
+        roaster: str | None = None,
+        process: str | None = None,
+        exclude_bean_id: str | None = None,
+    ) -> list[Bean]:
+        """Return other batches sharing normalized (name, roaster, compatible process), newest first."""
+        target_name = " ".join(name.strip().lower().split())
+        target_roaster = " ".join(roaster.strip().lower().split()) if roaster else None
+        target_proc = _normalize_process_canonical(process)
+        out: list[Bean] = []
+        for b in self.list_beans():
+            if exclude_bean_id and b.id == exclude_bean_id:
+                continue
+            if " ".join(b.name.strip().lower().split()) != target_name:
+                continue
+            ex_roaster = " ".join(b.roaster.strip().lower().split()) if b.roaster else None
+            if target_roaster and ex_roaster and target_roaster != ex_roaster:
+                continue
+            ex_proc = _normalize_process_canonical(b.process)
+            if target_proc and ex_proc and target_proc != ex_proc:
+                continue
+            out.append(b)
+        out.sort(
+            key=lambda b: (
+                b.roast_date.isoformat() if b.roast_date else "",
+                b.created_at.isoformat() if b.created_at else "",
+            ),
+            reverse=True,
+        )
+        return out
 
     def _index_bean(self, bean: Bean, path: Path) -> None:
         with self._connect() as conn:
@@ -375,24 +565,153 @@ class JournalStore:
                     out.append(BrewRecord.model_validate(self._read_yaml(resolved)))
         return out
 
-    def record_tasting(self, brew_id: str, tasting: TastingFeedback) -> BrewRecord:
-        record = self.get_brew(brew_id)
-        if tasting.recorded_at is None:
-            tasting.recorded_at = datetime.now(UTC)
-        record.tasting = tasting
-        self.save_brew(record)
-        return record
+    def list_brews_for_bean_ids(
+        self,
+        bean_ids: list[str],
+        *,
+        include_simulated: bool = False,
+        limit: int = 10,
+    ) -> list[BrewRecord]:
+        if not bean_ids:
+            return []
+        safe_ids = [_validate_safe_id(bid, "bean_id") for bid in bean_ids]
+        placeholders = ",".join("?" for _ in safe_ids)
+        sim_clause = "" if include_simulated else " AND simulated = 0"
+        query = (
+            f"SELECT path FROM brews WHERE bean_id IN ({placeholders}){sim_clause} "
+            "ORDER BY created_at DESC LIMIT ?"
+        )
+        with self._connect() as conn:
+            rows = list(conn.execute(query, [*safe_ids, limit]).fetchall())
+        out: list[BrewRecord] = []
+        for row in rows:
+            resolved = self._from_index_path(row["path"])
+            if resolved is not None:
+                out.append(BrewRecord.model_validate(self._read_yaml(resolved)))
+        return out
+
+    def list_brews_with_feedback(
+        self,
+        *,
+        exclude_bean_ids: set[str] | None = None,
+        include_simulated: bool = False,
+        limit: int = 20,
+    ) -> list[BrewRecord]:
+        sim_clause = "" if include_simulated else " AND simulated = 0"
+        query = (
+            f"SELECT path FROM brews WHERE has_feedback = 1{sim_clause} "
+            "ORDER BY created_at DESC LIMIT ?"
+        )
+        with self._connect() as conn:
+            rows = list(conn.execute(query, (limit * 2,)).fetchall())
+        out: list[BrewRecord] = []
+        excluded = exclude_bean_ids or set()
+        for row in rows:
+            resolved = self._from_index_path(row["path"])
+            if resolved is None:
+                continue
+            rec = BrewRecord.model_validate(self._read_yaml(resolved))
+            if rec.bean_id and rec.bean_id in excluded:
+                continue
+            if rec.tasting and (rec.tasting.raw_feedback or "").strip():
+                out.append(rec)
+                if len(out) >= limit:
+                    break
+        return out
+
+    def save_brew_preserving_tasting(self, record: BrewRecord) -> Path:
+        """Save execution/summary updates under per-brew lock without clobbering concurrent tasting notes."""
+        with brew_record_lock(self.config, record.id):
+            with contextlib.suppress(XBarError):
+                latest = self.get_brew(record.id)
+                if latest.tasting is not None and (
+                    record.tasting is None
+                    or (
+                        latest.tasting.recorded_at
+                        and (
+                            record.tasting.recorded_at is None
+                            or latest.tasting.recorded_at >= record.tasting.recorded_at
+                        )
+                    )
+                ):
+                    record.tasting = latest.tasting
+            return self.save_brew(record)
+
+    def record_tasting(
+        self,
+        brew_id: str,
+        tasting: TastingFeedback,
+        *,
+        merge_existing: bool = True,
+        explicit_balance_keys: set[str] | None = None,
+        explicit_defects: bool | None = None,
+    ) -> BrewRecord:
+        with brew_record_lock(self.config, brew_id):
+            record = self.get_brew(brew_id)
+            if tasting.recorded_at is None:
+                tasting.recorded_at = datetime.now(UTC)
+            if merge_existing and record.tasting is not None:
+                prev = record.tasting
+                # Merge verbatim notes idempotently (handles single-line AND multi-line retries)
+                prev_text = (prev.raw_feedback or "").strip()
+                new_text = (tasting.raw_feedback or "").strip()
+                if prev_text and new_text:
+                    prev_lines = [p.strip() for p in prev_text.splitlines() if p.strip()]
+                    new_lines = [p.strip() for p in new_text.splitlines() if p.strip()]
+                    prev_norm = "\n".join(prev_lines)
+                    new_norm = "\n".join(new_lines)
+                    if (
+                        new_norm == prev_norm
+                        or (len(new_lines) == 1 and new_norm in prev_lines)
+                        or f"\n{new_norm}\n" in f"\n{prev_norm}\n"
+                    ):
+                        merged_text = prev_text
+                    else:
+                        merged_text = f"{prev_text}\n{new_text}"
+                else:
+                    merged_text = new_text or prev_text
+                merged_overall = tasting.overall if tasting.overall is not None else prev.overall
+                # Update only explicitly-set (or non-zero when unspecified) balance axes so
+                # explicit 0 resets while omitted axes preserve previous values.
+                incoming_bal = tasting.balance.model_dump()
+                if explicit_balance_keys is not None:
+                    bal_updates = {
+                        k: incoming_bal[k] for k in explicit_balance_keys if k in incoming_bal
+                    }
+                else:
+                    bal_updates = {k: v for k, v in incoming_bal.items() if v != 0}
+                merged_balance = prev.balance.model_copy(update=bal_updates)
+                # Preserve existing defects unless defects were explicitly provided or non-empty
+                if explicit_defects is True:
+                    merged_defects = list(dict.fromkeys(tasting.defects))
+                elif explicit_defects is False:
+                    merged_defects = list(prev.defects)
+                elif tasting.defects:
+                    merged_defects = list(dict.fromkeys(tasting.defects))
+                else:
+                    merged_defects = list(prev.defects)
+                tasting = TastingFeedback(
+                    overall=merged_overall,
+                    balance=merged_balance,
+                    defects=merged_defects,
+                    raw_feedback=merged_text,
+                    recorded_at=tasting.recorded_at,
+                )
+            record.tasting = tasting
+            self.save_brew(record)
+            return record
 
     def _index_brew(self, record: BrewRecord, path: Path) -> None:
         with self._connect() as conn:
             self._insert_brew_row(conn, record, path)
 
     def _insert_brew_row(self, conn: sqlite3.Connection, record: BrewRecord, path: Path) -> None:
+        has_fb = 1 if (record.tasting and (record.tasting.raw_feedback or "").strip()) else 0
         conn.execute(
             """
             INSERT OR REPLACE INTO brews
-            (id, created_at, bean_id, recipe_id, transport, simulated, status, overall, path)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (id, created_at, bean_id, recipe_id, transport, simulated, status, overall, has_feedback, path)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 record.id,
@@ -403,6 +722,7 @@ class JournalStore:
                 1 if record.execution.simulated else 0,
                 record.execution.status,
                 record.tasting.overall if record.tasting else None,
+                has_fb,
                 self._to_index_path(path),
             ),
         )
@@ -442,6 +762,34 @@ class JournalStore:
             self._safe_path(self.config.cards_dir, f"{safe_id}.png"),
         )
 
+    def _list_brews_filtered(
+        self,
+        *,
+        simulated: bool | None = None,
+        statuses: tuple[str, ...] | None = None,
+        limit: int = 40,
+    ) -> list[BrewRecord]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if simulated is not None:
+            clauses.append("simulated = ?")
+            params.append(1 if simulated else 0)
+        if statuses:
+            placeholders = ",".join("?" for _ in statuses)
+            clauses.append(f"status IN ({placeholders})")
+            params.extend(statuses)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        query = f"SELECT path FROM brews {where} ORDER BY created_at DESC LIMIT ?"
+        params.append(limit)
+        with self._connect() as conn:
+            rows = list(conn.execute(query, params).fetchall())
+        out: list[BrewRecord] = []
+        for row in rows:
+            resolved = self._from_index_path(row["path"])
+            if resolved is not None:
+                out.append(BrewRecord.model_validate(self._read_yaml(resolved)))
+        return out
+
     def find_active_or_uncertain_brew(
         self,
         *,
@@ -450,12 +798,12 @@ class JournalStore:
     ) -> BrewRecord | None:
         """Return any recent started brew that is still brewing/paused or has uncertain outcome."""
         now = datetime.now(UTC)
-        for rec in self.list_brews(include_simulated=True, limit=40):
-            if simulated is not None and rec.execution.simulated != simulated:
-                continue
+        for rec in self._list_brews_filtered(
+            simulated=simulated,
+            statuses=("brewing", "paused", "unknown"),
+            limit=40,
+        ):
             if not rec.execution.start_command_sent:
-                continue
-            if rec.execution.status not in ("brewing", "paused", "unknown"):
                 continue
             created = rec.created_at
             if created.tzinfo is None:
@@ -469,26 +817,42 @@ class JournalStore:
         self,
         recipe_hash: str,
         *,
+        physical_hash: str | None = None,
         bean_id: str | None = None,
         within_s: float = 900.0,
         simulated: bool | None = None,
         include_active_or_uncertain: bool = True,
     ) -> BrewRecord | None:
-        """Return a blocking recent started brew (active/unknown globally, or recent completed match)."""
+        """Return a blocking recent started brew (active/unknown globally, or recent completed match).
+
+        Filters ``simulated`` and ``status`` in SQL before limiting, and matches by physical wire
+        parameters (``physical_hash``) so rewording a recipe or toggling server ice cannot bypass
+        duplicate-start protection.
+        """
         if include_active_or_uncertain:
             active = self.find_active_or_uncertain_brew(within_s=within_s, simulated=simulated)
             if active is not None:
                 return active
 
+        from ..validation.validator import physical_recipe_hash
+
         now = datetime.now(UTC)
-        for rec in self.list_brews(include_simulated=True, limit=40):
-            if simulated is not None and rec.execution.simulated != simulated:
-                continue
+        for rec in self._list_brews_filtered(
+            simulated=simulated,
+            statuses=("completed",),
+            limit=40,
+        ):
             if not rec.execution.start_command_sent:
                 continue
-            if rec.execution.status != "completed":
-                continue
-            if rec.recipe_hash != recipe_hash:
+            matched_hash = rec.recipe_hash == recipe_hash
+            if not matched_hash and physical_hash is not None:
+                rec_phys: str | None = None
+                with contextlib.suppress(Exception):
+                    rec_phys = physical_recipe_hash(Recipe.model_validate(rec.recipe_snapshot))
+                if rec_phys is None and rec.decision:
+                    rec_phys = rec.decision.physical_hash
+                matched_hash = rec_phys == physical_hash
+            if not matched_hash:
                 continue
             if bean_id is not None and rec.bean_id is not None and rec.bean_id != bean_id:
                 continue
@@ -596,6 +960,7 @@ class JournalStore:
         old_jobs = 0
         old_telemetry = 0
 
+        now_ts = time.time()
         plans_dir = self.config.home_dir / ".plans"
         if plans_dir.is_dir():
             plan_files = sorted(
@@ -603,14 +968,22 @@ class JournalStore:
                 key=lambda p: p.stat().st_mtime,
                 reverse=True,
             )
-            for p in plan_files[max(0, keep_plans) :]:
-                with contextlib.suppress(OSError):
-                    freed_bytes += p.stat().st_size
-                    p.unlink()
-                    old_plans += 1
+            kept_fresh = 0
+            for p in plan_files:
+                try:
+                    st = p.stat()
+                except OSError:
+                    continue
+                expired = (now_ts - st.st_mtime) > 86400.0
+                if expired or kept_fresh >= max(0, keep_plans):
+                    with contextlib.suppress(OSError):
+                        freed_bytes += st.st_size
+                        p.unlink()
+                        old_plans += 1
+                else:
+                    kept_fresh += 1
 
         jobs_dir = self.config.home_dir / ".jobs"
-        now_ts = time.time()
         if jobs_dir.is_dir():
             for p in jobs_dir.iterdir():
                 if p.is_file() and (now_ts - p.stat().st_mtime) > 86400.0:

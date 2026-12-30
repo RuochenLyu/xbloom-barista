@@ -1188,3 +1188,64 @@ async def test_consecutive_brew_low_water_warning_cache_pruning_and_data_clean(
     assert rerender["card_generated"] is True
     assert rerender["summary"]["curve_complete"] is True
     assert rerender["summary"]["actual_duration_s"] == pytest.approx(129.0, abs=0.2)
+
+    # 5. Post-abort (40513) water reset to 0.0 must NOT wipe real poured water; RPM scales grind time
+    sim = SimTransport(initial_grind=54)
+    async with DeviceSession(sim, command_timeout_s=0.5) as sess:
+        sess.state.brew = BrewState.BREWING
+        sess._on_raw_notification(
+            inspector.build_inbound_frame(
+                spec.NOTIFY_WATER_VOLUME, struct.pack("<f", 240.0 * 1000.0)
+            )
+        )
+        assert sess.state.reported_water_ml == pytest.approx(240.0)
+        sess._on_raw_notification(inspector.build_inbound_frame(spec.NOTIFY_BREW_ABANDONED, b""))
+        sess._on_raw_notification(
+            inspector.build_inbound_frame(spec.NOTIFY_WATER_VOLUME, struct.pack("<f", 0.0))
+        )
+        assert sess.state.brew == BrewState.ABORTED
+        assert sess.state.reported_water_ml == pytest.approx(240.0)
+
+    r_fast = _sample_recipe().model_copy(
+        update={"grinder": GrinderConfig(enabled=True, size=55, rpm=120)}
+    )
+    r_slow = _sample_recipe().model_copy(
+        update={"grinder": GrinderConfig(enabled=True, size=65, rpm=60)}
+    )
+    assert r_slow.estimated_brew_time_s > r_fast.estimated_brew_time_s + 12
+
+    # 6. New batch of same bean links previous_batch_brews without mutating bloom automatically
+    old_roast = (datetime.now(UTC) - timedelta(days=42)).date().isoformat()
+    new_roast = (datetime.now(UTC) - timedelta(days=15)).date().isoformat()
+    b_old = journal_service.add_bean(
+        cfg,
+        {
+            "name": "翡翠庄园绿标钻石山",
+            "roaster": "测试烘豆",
+            "origin": "巴拿马",
+            "varietal": "瑰夏",
+            "process": "水洗",
+            "roast_level": "light",
+            "roast_date": old_roast,
+        },
+    )
+    rec_old = _make_record(recipe, brew_id="brew_OLDBATCH1", bean_id=b_old.id)
+    store.save_brew(rec_old)
+    ctx_old = journal_service.build_agent_context(cfg, bean_id=b_old.id)
+    assert ctx_old["bean"]["days_off_roast"] == 42
+
+    ctx_new = journal_service.build_agent_context(
+        cfg,
+        raw_bean={
+            "name": "翡翠庄园绿标钻石山",
+            "roaster": "测试烘豆",
+            "origin": "巴拿马",
+            "varietal": "瑰夏",
+            "process": "水洗",
+            "roast_level": "light",
+            "roast_date": new_roast,
+        },
+    )
+    assert ctx_new["bean"]["id"] != b_old.id
+    assert len(ctx_new["previous_batch_brews"]) == 1
+    assert ctx_new["previous_batch_brews"][0]["brew_id"] == "brew_OLDBATCH1"

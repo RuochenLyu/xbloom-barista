@@ -90,10 +90,15 @@ def test_menu_is_unbiased_complete_and_within_budget(
     assert "recipe-anaerobic-washed-clean-four-pour" in d_eth["menu"]["text"]
     assert "plan" not in d_eth  # No pre-baked winner to anchor the LLM
 
-    # Legacy flags conflict cleanly with --menu
+    # Default `xbar context` (without `--menu`) returns the exact same unbiased menu
+    r_default = runner.invoke(app, ["context", "--bean-file", "-", "--json"], input=eth_yaml)
+    assert r_default.exit_code == 0, r_default.stdout
+    assert json.loads(r_default.stdout)["data"]["menu"]["text"] == d_eth["menu"]["text"]
+
+    # Invalid dripper fails loudly with E_SCHEMA
     r_bad = runner.invoke(
         app,
-        ["context", "--menu", "--goal", "sweet", "--bean-file", "-", "--json"],
+        ["context", "--dripper", "invalid", "--bean-file", "-", "--json"],
         input=eth_yaml,
     )
     assert r_bad.exit_code == 2
@@ -559,25 +564,44 @@ def test_review_regressions_safety_dedup_integrity_and_envelope(
     cfg = AppConfig(home_dir=home_dir, allow_remote_start=True)
     store = JournalStore(cfg)
 
-    # 1. Bean dedup: bilingual process ('水洗' == 'washed') + undated re-scan with 2 dated batches -> matches latest
+    # 1. Bean dedup: pure normalized (name, roaster[, roast_date]) match, W_BEAN_PROCESS_DIFFERS & fork: true
     b_old = journal_service.add_bean(
         cfg,
-        {"name": "翡翠绿标", "roaster": "Om", "process": "水洗", "roast_date": "2026-12-02"},
+        {"name": "波奎特绿标", "roaster": "Om", "process": "水洗", "roast_date": "2026-12-02"},
     )
     b_new = journal_service.add_bean(
         cfg,
-        {"name": "翡翠绿标", "roaster": "Om", "process": "washed", "roast_date": "2026-12-10"},
+        {"name": "波奎特绿标", "roaster": "Om", "process": "washed", "roast_date": "2026-12-10"},
     )
     assert b_old.id != b_new.id
     warn_undated: list[dict[str, Any]] = []
     b_rescan = journal_service.add_bean(
         cfg,
-        {"name": "翡翠绿标", "roaster": "Om", "process": "washed"},
+        {"name": "波奎特绿标", "roaster": "Om", "process": "washed"},
         warnings_out=warn_undated,
     )
     assert b_rescan.id == b_new.id
     assert any(w["code"] == "W_BEAN_UNDATED_MATCHED_LATEST" for w in warn_undated)
-    assert len(store.list_beans()) == 2
+    warn_diff_proc: list[dict[str, Any]] = []
+    b_diff_proc = journal_service.add_bean(
+        cfg,
+        {"name": "波奎特绿标", "roaster": "Om", "process": "日晒", "roast_date": "2026-12-10"},
+        warnings_out=warn_diff_proc,
+    )
+    assert b_diff_proc.id == b_new.id
+    assert any(w["code"] == "W_BEAN_PROCESS_DIFFERS" for w in warn_diff_proc)
+    b_fork = journal_service.add_bean(
+        cfg,
+        {
+            "name": "波奎特绿标",
+            "roaster": "Om",
+            "process": "日晒",
+            "roast_date": "2026-12-10",
+            "fork": True,
+        },
+    )
+    assert b_fork.id not in (b_old.id, b_new.id)
+    assert len(store.list_beans()) == 3
 
     # 2. Request-body `ice_ready` rejected; scaling dose WITH `set.pours` STILL scales `ice_g`
     with pytest.raises(XBarError) as exc_ice_body:
@@ -907,3 +931,17 @@ def test_review_regressions_safety_dedup_integrity_and_envelope(
     sess._apply_decoded_event({"cmd": spec.NOTIFY_BREW_ABANDONED})
     sess._apply_decoded_event({"cmd": spec.NOTIFY_WATER_VOLUME, "water_ml": 0.0})
     assert sess.state.reported_water_ml == 60.0
+
+    # 12. Flow-rate delta (>= 0.2 mL/s) counts as a meaningful structural exploration under `intent: explore`
+    flow_explore = decision_service.resolve_request(
+        cfg,
+        {
+            "bean": b_new.id,
+            "base": "brew_FBLOCK1",
+            "intent": "explore",
+            "set": {"at": {2: {"flow_ml_s": 3.5}, 3: {"flow_ml_s": 3.5}}},
+            "why": "探索高流速搅动口感差异",
+        },
+    )
+    assert flow_explore.intent == "explore"
+    assert flow_explore.recipe.pours[1].flow_ml_s == 3.5

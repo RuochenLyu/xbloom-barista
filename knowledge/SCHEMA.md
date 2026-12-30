@@ -38,7 +38,6 @@
 
 ### 开源整理与双语字段（社区方案必填）
 - `tags`: 检索标签列表（中英通用小写英文关键词为主，如 `["washed", "light", "omni", "hot", "floral"]`）
-- `suitability`: 可选结构化适用性元数据（`roast_levels`、`processes`、`brew_style`，供两阶段推荐引擎精确匹配）
 - `provenance`:
   - `source`: `archetype` 或 `curated`
   - `author`: 整理者或方法论署名（如 `xbloom-barista`、`Tetsu Kasuya inspired`）

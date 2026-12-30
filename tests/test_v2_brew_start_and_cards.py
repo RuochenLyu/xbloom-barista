@@ -731,7 +731,7 @@ def test_brew_result_card_v6_duration_states_typography_privacy_and_en(tmp_path:
     card_service.generate_brew_card(
         _make_record(_sample_recipe(pour_count=6)),
         svg_path=tmp_path / "six.svg",
-        bean=Bean(id="bean_X", name="A&B <Geisha> Aricha", origin="埃塞俄比亚", process="日晒"),
+        bean=Bean(id="bean_X", name="A&B <Geisha> Aricha", origin="Ethiopia", process="Natural"),
         telemetry_events=telem,
         export_png=False,
         lang="en",
@@ -742,6 +742,40 @@ def test_brew_result_card_v6_duration_states_typography_privacy_and_en(tmp_path:
         "A&amp;B &lt;Geisha&gt;" in six_svg and ">Ethiopia<" in six_svg and ">Natural<" in six_svg
     )
     assert six_svg.count(">45 mL<") == 2
+
+    # Verbatim bean origin/process pass-through, zero fabricated fallback copy, roast-only HSL,
+    # and no-bloom recipe labels pour 1 as '第一段' / 'Pour 1' (never '闷蒸' / 'Bloom')
+    nobloom_recipe = _sample_recipe(pour_count=3)
+    nobloom_recipe.pours[0].pause_s = 0
+    out_nobloom_zh = card_service.generate_brew_card(
+        _make_record(nobloom_recipe, card_copy=None),
+        svg_path=tmp_path / "nobloom_zh.svg",
+        bean=Bean(id="bean_NB", name="自定义微批次", origin="埃塞俄比亚", process="鲜花拼配处理"),
+        telemetry_events=telem,
+        export_png=False,
+        lang="zh",
+    )
+    assert out_nobloom_zh["summary"].card_copy is None
+    assert out_nobloom_zh["summary"].stages[0].label == "第一段"
+    nb_zh_svg = (tmp_path / "nobloom_zh.svg").read_text(encoding="utf-8")
+    assert ">鲜花拼配处理<" in nb_zh_svg
+
+    out_nobloom_en = card_service.generate_brew_card(
+        _make_record(nobloom_recipe),
+        svg_path=tmp_path / "nobloom_en.svg",
+        bean=Bean(id="bean_NB", name="Custom Lot", origin="埃塞俄比亚", process="鲜花拼配处理"),
+        telemetry_events=telem,
+        export_png=False,
+        lang="en",
+    )
+    assert out_nobloom_en["summary"].stages[0].label == "Pour 1"
+    nb_en_svg = (tmp_path / "nobloom_en.svg").read_text(encoding="utf-8")
+    assert ">埃塞俄比亚<" in nb_en_svg and ">鲜花拼配处理<" in nb_en_svg
+    assert card_service.compute_coffee_hsl(
+        roast_level="light", process="Washed", tasting_notes=["jasmine"]
+    ) == card_service.compute_coffee_hsl(
+        roast_level="light", process="Anaerobic Berry", tasting_notes=["strawberry"]
+    )
 
     # 4. Widow avoidance & clause-boundary trim
     assert card_service._wrap_prose(long_copy, 36, 612.0, max_lines=3) == [
@@ -758,7 +792,7 @@ def test_brew_result_card_v6_duration_states_typography_privacy_and_en(tmp_path:
     assert len(trimmed) == 2 and trimmed[-1].endswith("。") and not trimmed[-1].endswith("…")
 
 
-def test_context_three_step_bean_dedup_aliases_iced_and_compact_cli(
+def test_context_menu_bean_dedup_aliases_fork_and_card_copy_warning(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     home_dir = tmp_path / "ctx_home"
@@ -768,7 +802,7 @@ def test_context_three_step_bean_dedup_aliases_iced_and_compact_cli(
     monkeypatch.setenv("XB_TRANSPORT", "sim")
     cfg = AppConfig(home_dir=home_dir, allow_remote_start=True)
 
-    # 1. Bean dedup + alias priority (canonical beats alias with conflict warning) + unknown field warning
+    # 1. Bean dedup + alias priority (canonical beats alias) + no Chinese alias hardcoding
     norm, warns = journal_service.normalize_bean_input(
         {
             "name": "测试豆",
@@ -776,55 +810,44 @@ def test_context_three_step_bean_dedup_aliases_iced_and_compact_cli(
             "origin": "玻利维亚",
             "variety": "卡杜拉",
             "flavor_notes": "橘子/杏子/红糖",
+            "生产日期": "2026-12-01",
             "extra_ignored": "ok",
         }
     )
     assert norm["origin"] == "玻利维亚" and norm["varietal"] == "卡杜拉"
     assert norm["tasting_notes"] == ["橘子", "杏子", "红糖"]
+    assert "roast_date" not in norm
     warn_codes = {w["code"] for w in warns}
     assert {"W_BEAN_ALIAS_CONFLICT", "W_BEAN_UNKNOWN_FIELDS_IGNORED"} <= warn_codes
 
     b1 = journal_service.add_bean(
-        cfg, {"name": "翡翠庄园绿标钻石山", "origin": "巴拿马", "roast_date": "2026-12-02"}
+        cfg,
+        {
+            "name": "波奎特绿标微批次",
+            "origin": "巴拿马",
+            "process": "水洗",
+            "roast_date": "2026-12-02",
+        },
     )
-    b2 = journal_service.add_bean(cfg, {"name": "翡翠庄园绿标钻石山", "origin": "巴拿马"})
+    b2 = journal_service.add_bean(cfg, {"name": "波奎特绿标微批次", "origin": "巴拿马"})
     assert b1.id == b2.id
 
-    # 2. Origin ranking + honest adjustment_reason (unmatched origin never claims '产区') + sweet/iced scaling
-    ctx_eth = journal_service.build_agent_context(
+    proc_warns: list[dict[str, Any]] = []
+    b3 = journal_service.add_bean(
         cfg,
-        raw_bean={
-            "name": "耶加雪菲沃卡",
-            "origin": "埃塞俄比亚",
-            "process": "水洗",
-            "roast_level": "light",
-        },
-        verbose=True,
+        {"name": "波奎特绿标微批次", "origin": "巴拿马", "process": "日晒"},
+        warnings_out=proc_warns,
     )
-    assert ctx_eth["recommended_recipes"][0]["id"] == "recipe-ethiopia-yirgacheffe-floral"
+    assert b3.id == b1.id
+    assert any(w["code"] == "W_BEAN_PROCESS_DIFFERS" for w in proc_warns)
 
-    ctx_bolivia = journal_service.build_agent_context(
+    b_fork = journal_service.add_bean(
         cfg,
-        raw_bean={
-            "name": "玻利维亚庄园",
-            "origin": "玻利维亚",
-            "process": "蜜处理",
-            "roast_level": "light",
-        },
+        {"name": "波奎特绿标微批次", "origin": "巴拿马", "process": "日晒", "fork": True},
     )
-    assert "产区" not in ctx_bolivia["plan"]["adjustment_reason"]
+    assert b_fork.id != b1.id
 
-    ctx_sweet = journal_service.build_agent_context(
-        cfg, bean_id=ctx_eth["bean"]["id"], goal="sweet", dose_g=18
-    )
-    assert ctx_sweet["plan"]["dose_g"] == 18 and ctx_sweet["plan"]["ratio"] <= 15.0
-
-    ctx_iced = journal_service.build_agent_context(
-        cfg, bean_id=ctx_eth["bean"]["id"], dose_g=18, iced=True
-    )
-    assert ctx_iced["plan"]["ice_g"] == 120
-
-    # 3. CLI `xbar context` compact default vs `--verbose`, plus non-blocking `W_CARD_COPY_LONG` on `brew start`
+    # 2. CLI `xbar context` defaults to unbiased menu (<= 10 KiB), and `brew start --request` warns W_CARD_COPY_LONG
     runner = CliRunner()
     bean_yaml = (
         "name: 柠檬树庄园 黄帕卡马拉\norigin: 尼加拉瓜\nvariety: 黄帕卡马拉\n"
@@ -832,32 +855,31 @@ def test_context_three_step_bean_dedup_aliases_iced_and_compact_cli(
     )
     r_compact = runner.invoke(app, ["context", "--bean-file", "-", "--json"], input=bean_yaml)
     assert r_compact.exit_code == 0, r_compact.stdout
+    assert len(r_compact.stdout.encode("utf-8")) <= 10_240
     env_c = json.loads(r_compact.stdout)
-    assert len(r_compact.stdout) < 4500 and "recommended_recipes" not in env_c["data"]
-    assert (
-        "recipe" not in env_c["data"]["plan"]
-        and Path(env_c["data"]["plan"]["recipe_path"]).is_file()
-    )
+    assert env_c["data"]["menu"]["count"] >= 40 and "plan" not in env_c["data"]
     assert any(w.get("code") == "W_BEAN_UNKNOWN_FIELDS_IGNORED" for w in env_c["warnings"])
 
-    r_verbose = runner.invoke(
-        app, ["context", "--bean-file", "-", "--verbose", "--json"], input=bean_yaml
+    req_yaml = (
+        f"bean: {env_c['data']['bean']['id']}\n"
+        "base: recipe-ethiopia-yirgacheffe-floral\n"
+        "why: 验证超长文案提醒\n"
     )
-    env_v = json.loads(r_verbose.stdout)
-    assert "recommended_recipes" in env_v["data"] and "recipe" in env_v["data"]["plan"]
-
     r_start = runner.invoke(
         app,
         [
             "brew",
             "start",
-            env_c["data"]["plan"]["recipe_path"],
+            "--request",
+            "-",
             "--transport",
             "sim",
+            "--no-png",
             "--card-copy",
             "入口预计是清晰干净的橘子、杏子果香与明亮果酸，尾韵带柔和红糖甜感，整体清甜利落。",
             "--json",
         ],
+        input=req_yaml,
     )
     assert r_start.exit_code == 0, r_start.stdout
     env_s = json.loads(r_start.stdout)
@@ -990,7 +1012,7 @@ async def test_auto_switch_pro_and_post_brew_mode_restore_and_single_shot_cli(
     assert created_sims and created_sims[-1].state.mode == "auto"
 
 
-def test_cli_device_mode_and_single_shot_brew_start_from_bean(
+def test_cli_device_mode_and_request_brew_start_gates(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     home_dir = tmp_path / "cli_mode_home"
@@ -1013,24 +1035,32 @@ def test_cli_device_mode_and_single_shot_brew_start_from_bean(
     assert mode_env["data"]["mode"] == "pro"
     assert mode_env["data"]["switched"] is True
 
-    # 2. Single-shot `xbar brew start --bean-file -` preserves bean input_warnings
+    # 2. `xbar context --bean-file -` registers bean & preserves input warnings; `brew start --request -` executes
     bean_yaml = (
-        "name: 翡翠庄园绿标\norigin: 巴拿马\nvarietal: 瑰夏\nvariety: 波旁\n"
+        "name: 波奎特绿标微批次\norigin: 巴拿马\nvarietal: 瑰夏\nvariety: 波旁\n"
         "process: 水洗\nroast_level: light\nextra_field: ignored\n"
     )
-    r_one_shot = runner.invoke(
+    r_ctx = runner.invoke(app, ["context", "--bean-file", "-", "--json"], input=bean_yaml)
+    assert r_ctx.exit_code == 0, r_ctx.stdout
+    ctx_env = json.loads(r_ctx.stdout)
+    bean_id = ctx_env["data"]["bean"]["id"]
+    warn_codes = {w["code"] for w in ctx_env["warnings"]}
+    assert {"W_BEAN_ALIAS_CONFLICT", "W_BEAN_UNKNOWN_FIELDS_IGNORED"} <= warn_codes
+
+    req_yaml = (
+        f"bean: {bean_id}\n"
+        "base: recipe-four-six-sweet-5pour\n"
+        "set:\n  dose_g: 16\n"
+        "why: 16g 偏甜 4:6\n"
+        "card_copy: 预计入口柑橘与红茶清甜。\n"
+    )
+    r_start = runner.invoke(
         app,
         [
             "brew",
             "start",
-            "--bean-file",
+            "--request",
             "-",
-            "--dose",
-            "16",
-            "--goal",
-            "sweet",
-            "--card-copy",
-            "预计入口柑橘与红茶清甜。",
             "--post-brew-mode",
             "keep",
             "--no-png",
@@ -1038,33 +1068,32 @@ def test_cli_device_mode_and_single_shot_brew_start_from_bean(
             "sim",
             "--json",
         ],
-        input=bean_yaml,
+        input=req_yaml,
     )
-    assert r_one_shot.exit_code == 0, r_one_shot.stdout
-    one_env = json.loads(r_one_shot.stdout)
-    assert one_env["data"]["brew_started"] is True
-    assert one_env["data"]["dose_g"] == 16
-    assert one_env["data"]["bean"]["name"] == "翡翠庄园绿标"
-    assert one_env["data"]["plan"]["recipe_id"] == one_env["data"]["recipe_id"]
-    warn_codes = {w["code"] for w in one_env["warnings"]}
-    assert {"W_BEAN_ALIAS_CONFLICT", "W_BEAN_UNKNOWN_FIELDS_IGNORED"} <= warn_codes
+    assert r_start.exit_code == 0, r_start.stdout
+    start_env = json.loads(r_start.stdout)
+    assert start_env["data"]["brew_started"] is True
+    assert start_env["data"]["dose_g"] == 16
+    assert start_env["data"]["resolved"]["bean_id"] == bean_id
 
-    # 3. Incompatible flags on explicit recipe source fail fast with E_SCHEMA (never silently ignored)
+    # 3. Incompatible flags (`<recipe>` + `--request`, or `--request` + `--bean`) fail fast with E_SCHEMA
     sample_path = str(
         Path(__file__).resolve().parents[1] / "examples/recipes/ethiopia-washed-v1.yaml"
     )
     r_bad_flags = runner.invoke(
         app,
-        ["brew", "start", sample_path, "--dose", "18", "--iced", "--transport", "sim", "--json"],
+        ["brew", "start", sample_path, "--request", "-", "--transport", "sim", "--json"],
+        input=req_yaml,
     )
     assert r_bad_flags.exit_code == 2
     assert json.loads(r_bad_flags.stdout)["errors"][0]["code"] == "E_SCHEMA"
 
-    # 4. Single-shot `--iced` requires explicit `--ice-ready` confirmation before starting
+    # 4. Iced `--request` requires explicit `--ice-ready` confirmation before starting
+    iced_req = f"bean: {bean_id}\nbase: recipe-omni-iced-1-10-bright-three-pour\nwhy: 冰手冲\n"
     r_iced_block = runner.invoke(
         app,
-        ["brew", "start", "--bean-file", "-", "--iced", "--transport", "sim", "--json"],
-        input=bean_yaml,
+        ["brew", "start", "--request", "-", "--transport", "sim", "--json"],
+        input=iced_req,
     )
     assert r_iced_block.exit_code == 3
     iced_err = json.loads(r_iced_block.stdout)["errors"][0]
@@ -1077,33 +1106,32 @@ def test_cli_device_mode_and_single_shot_brew_start_from_bean(
         [
             "brew",
             "start",
-            "--bean-file",
+            "--request",
             "-",
-            "--iced",
             "--ice-ready",
             "--no-png",
             "--transport",
             "sim",
             "--json",
         ],
-        input=bean_yaml,
+        input=iced_req,
     )
     assert r_iced_ok.exit_code == 0, r_iced_ok.stdout
     assert json.loads(r_iced_ok.stdout)["data"]["brew_started"] is True
 
-    # 5. Single-shot MUST still honor allow_remote_start = false BEFORE writing any bean or plan
+    # 5. `--request` MUST honor allow_remote_start = false BEFORE writing any plans or brews
     fresh_home = tmp_path / "denied_home"
     fresh_home.mkdir(parents=True, exist_ok=True)
     (fresh_home / "config.toml").write_text("allow_remote_start = false\n", encoding="utf-8")
     monkeypatch.setenv("XBAR_HOME", str(fresh_home))
     r_blocked = runner.invoke(
         app,
-        ["brew", "start", "--bean-file", "-", "--transport", "sim", "--json"],
-        input=bean_yaml,
+        ["brew", "start", "--request", "-", "--transport", "sim", "--json"],
+        input="base: recipe-ethiopia-yirgacheffe-floral\nwhy: 测试拦截\n",
     )
     assert r_blocked.exit_code == 3
     assert json.loads(r_blocked.stdout)["errors"][0]["code"] == "E_SAFETY_POLICY"
-    assert not (fresh_home / "beans").exists()
+    assert not (fresh_home / "brews").exists()
     assert not (fresh_home / ".plans").exists()
 
 
@@ -1214,13 +1242,13 @@ async def test_consecutive_brew_low_water_warning_cache_pruning_and_data_clean(
     )
     assert r_slow.estimated_brew_time_s > r_fast.estimated_brew_time_s + 12
 
-    # 6. New batch of same bean links previous_batch_brews without mutating bloom automatically
+    # 6. New batch of same bean links other_batches without mutating bloom automatically
     old_roast = (datetime.now(UTC) - timedelta(days=42)).date().isoformat()
     new_roast = (datetime.now(UTC) - timedelta(days=15)).date().isoformat()
     b_old = journal_service.add_bean(
         cfg,
         {
-            "name": "翡翠庄园绿标钻石山",
+            "name": "波奎特绿标微批次",
             "roaster": "测试烘豆",
             "origin": "巴拿马",
             "varietal": "瑰夏",
@@ -1231,13 +1259,13 @@ async def test_consecutive_brew_low_water_warning_cache_pruning_and_data_clean(
     )
     rec_old = _make_record(recipe, brew_id="brew_OLDBATCH1", bean_id=b_old.id)
     store.save_brew(rec_old)
-    ctx_old = journal_service.build_agent_context(cfg, bean_id=b_old.id)
+    ctx_old = journal_service.build_menu_context(cfg, bean_id=b_old.id)
     assert ctx_old["bean"]["days_off_roast"] == 42
 
-    ctx_new = journal_service.build_agent_context(
+    ctx_new = journal_service.build_menu_context(
         cfg,
         raw_bean={
-            "name": "翡翠庄园绿标钻石山",
+            "name": "波奎特绿标微批次",
             "roaster": "测试烘豆",
             "origin": "巴拿马",
             "varietal": "瑰夏",
@@ -1247,5 +1275,5 @@ async def test_consecutive_brew_low_water_warning_cache_pruning_and_data_clean(
         },
     )
     assert ctx_new["bean"]["id"] != b_old.id
-    assert len(ctx_new["previous_batch_brews"]) == 1
-    assert ctx_new["previous_batch_brews"][0]["brew_id"] == "brew_OLDBATCH1"
+    assert len(ctx_new["other_batches"]) == 1
+    assert ctx_new["other_batches"][0]["brew"] == "brew_OLDBATCH1"

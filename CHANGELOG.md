@@ -12,9 +12,12 @@
 - **Pro / 预制（Auto）模式全自动切换**：新增 `xbar device mode pro|auto`（`11511`，已在 J15 `V12.0D.500` 实机验证）及 `config.toml` 的 `auto_switch_pro` / `post_brew_mode` 配置，冲前自动切 Pro、冲完自动切回预制或原模式，同时显著缩短启动握手耗时。
 - **内联结果卡、单 PNG 缓存与连续冲煮体验**：新增 `xbar journal card --embed-html`（零外链轻量 HTML 对话内联展示）、`xbar data clean` 与 `max_cached_cards` 自动清理、冲完低水量提示 `water_enough_at_end`，以及连续冲煮阻塞项合并上报。
 
+### Changed & Removed
+- **彻底剥离 Python 咖啡语义硬编码**：移除旧版两阶段关键词打分器（`recommend_recipes`、`build_agent_context`、`brew start --bean-file`）、硬编码调参处方（`xbar refine` / MCP `suggest_refinement`）、死字段 `RecipeSuitability`、以及中英文处理法/产区/风味同义词映射表；知识库检索改为无词表中文二字分词，豆档去重改为纯文本 `name + roaster[+ roast_date]` 匹配并支持 `fork: true` 与 `W_BEAN_PROCESS_DIFFERS` 提示，结果卡原样展示豆袋产地与处理法、仅按封闭 `RoastLevel` 枚举定色并修复免闷蒸首段标签。
+
 ### Fixed & Hardened
 - **防重、冰门禁与并发写加固**：`physical_recipe_hash` 仅针对蓝牙动作（不受改名、改备注或改杯底冰量影响），`--no-log` 增补短期设备锁防重账本，`--again` 严禁绕过未决 `unknown` 杯；冰手冲确认统一收口为 `brew start --ice-ready` 顶层参数；新增跨进程单杯文件锁（`brew_record_lock`）与 `save_brew_preserving_tasting()`，避免后台收尾与品鉴反馈并发丢更新，并支持多行反馈幂等追加与只传 `--overall` 保留既有缺陷。
-- **豆档去重与硬件遥测**：中英文处理法归一化（`水洗` == `washed`），多批次下无日期重扫自动归并最新批次并发出提醒；隔离跨杯 `40523` 出水量峰值，防止前杯 IDLE 残留污染下一杯中止记录；`journal feedback` 不再回显设备序列号。
+- **跨杯水量隔离与隐私保护**：隔离跨杯 `40523` 出水量峰值，防止前杯 IDLE 残留污染下一杯中止记录；`journal feedback` 不再回显设备序列号；修复 `SKILL.md` 缺陷枚举 `weak` → `watery`。
 
 ## [0.3.0] - 2026-12-23
 

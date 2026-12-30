@@ -1,4 +1,4 @@
-"""Bean catalog, journal YAML+SQLite reindex, agent context, and refinement engine tests."""
+"""Bean catalog, journal YAML+SQLite reindex, menu context, and tasting memory tests."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from xbloom_barista.services import brew_service, journal_service
 from xbloom_barista.storage.journal import JournalStore
 
 
-async def test_end_to_end_bean_brew_tasting_refinement_and_reindex(tmp_path: Path) -> None:
+async def test_end_to_end_bean_brew_tasting_memory_and_reindex(tmp_path: Path) -> None:
     cfg = AppConfig(home_dir=tmp_path / "xbar_home")
     roast_date = (date.today() - timedelta(days=12)).isoformat()
     bean = journal_service.add_bean(
@@ -19,20 +19,27 @@ async def test_end_to_end_bean_brew_tasting_refinement_and_reindex(tmp_path: Pat
             "name": "Ethiopia Worka Sakaro",
             "roaster": "Test Roaster",
             "origin": "Ethiopia",
+            "producer": "Worka Co-op",
+            "altitude_m": "2050m",
             "process": "Washed",
             "roast_level": "light",
             "roast_date": roast_date,
             "tasting_notes": ["jasmine", "peach"],
+            "notes": "Bag printed roast date",
+            "confidence": {"roast_date": "high"},
         },
     )
     assert bean.days_off_roast() == 12
 
-    ctx = journal_service.build_agent_context(cfg, bean_id=bean.id)
+    ctx = journal_service.build_menu_context(cfg, bean_id=bean.id)
     assert ctx["language"] == "zh"
     assert ctx["bean"]["days_off_roast"] == 12
-    assert len(ctx["recommended_archetypes"]) >= 1
-    assert "washed" in ctx["recommended_archetypes"][0]["id"]
-    assert len(ctx["recommended_recipes"]) >= 1
+    assert ctx["bean"]["producer"] == "Worka Co-op"
+    assert ctx["bean"]["altitude_m"] == "2050m"
+    assert ctx["bean"]["notes"] == "Bag printed roast date"
+    assert ctx["bean"]["confidence"] == {"roast_date": "high"}
+    assert ctx["menu"]["count"] >= 40
+    assert "plan" not in ctx
 
     raw_recipe = {
         "schema_version": 1,
@@ -87,43 +94,23 @@ async def test_end_to_end_bean_brew_tasting_refinement_and_reindex(tmp_path: Pat
     assert store.list_brews(bean_id=bean.id, include_simulated=False) == []
     assert len(store.list_brews(bean_id=bean.id, include_simulated=True)) == 1
 
-    # Case 1: Under-extracted -> finer grind
+    # Tasting feedback persists defects (including watery/sour/astringent) and raw feedback
     journal_service.record_tasting_feedback(
         cfg,
         brew_id,
         {
             "overall": 3,
             "balance": {"acidity": 2, "sweetness": -1},
-            "defects": ["sour"],
-            "raw_feedback": "有点尖酸",
+            "defects": ["sour", "watery"],
+            "raw_feedback": "有点尖酸且偏淡",
         },
     )
-    ref1 = journal_service.suggest_refinement(cfg, brew_id)
-    assert ref1.primary_change.parameter == "grinder.size"
-    assert ref1.primary_change.proposed == 53
-    assert "萃取不足" in ref1.diagnosis
+    ctx_sim = journal_service.build_menu_context(cfg, bean_id=bean.id, include_simulated=True)
+    assert len(ctx_sim["cups"]) == 1
+    assert ctx_sim["cups"][0]["said"] == "有点尖酸且偏淡"
+    assert ctx_sim["cups"][0]["defects"] == ["sour", "watery"]
 
-    ref1_en = journal_service.suggest_refinement(cfg, brew_id, lang="en")
-    assert "Under-extraction" in ref1_en.diagnosis
-
-    # Case 2: Mixed sour + astringent -> DO NOT grind finer; coarsen & warn!
-    journal_service.record_tasting_feedback(
-        cfg,
-        brew_id,
-        {
-            "overall": 2,
-            "balance": {"acidity": 1, "bitterness": 1},
-            "defects": ["sour", "astringent"],
-            "raw_feedback": "又酸又涩",
-        },
-    )
-    ref2 = journal_service.suggest_refinement(cfg, brew_id)
-    assert ref2.primary_change.parameter == "grinder.size"
-    assert ref2.primary_change.proposed == 58
-    assert ref2.caution is not None
-    assert "通道效应" in ref2.caution
-
-    # Case 3: Wipe SQLite index and verify reindex rebuilds cleanly from canonical YAML files
+    # Wipe SQLite index and verify reindex rebuilds cleanly from canonical YAML files
     cfg.index_db.unlink()
     rebuilt_store = JournalStore(cfg)
     counts = rebuilt_store.reindex()
@@ -189,8 +176,19 @@ def test_storage_path_traversal_immutability_and_relative_index_portability(
     assert JournalStore(cfg_b).get_bean(bean.id).name == "Portable Bean"
 
 
-async def test_similar_high_rated_brews_and_refinement_edge_cases(tmp_path: Path) -> None:
+def test_cross_bean_taste_notes_and_hot_iced_baseline_separation(tmp_path: Path) -> None:
+    from datetime import UTC, datetime
+
+    from xbloom_barista.domain.models import (
+        BrewExecution,
+        BrewRecord,
+        GrinderConfig,
+        PourStep,
+        Recipe,
+    )
+
     cfg = AppConfig(home_dir=tmp_path / "xbar_home")
+    store = JournalStore(cfg)
     b1 = journal_service.add_bean(
         cfg,
         {"name": "Eth Washed A", "origin": "Ethiopia", "process": "Washed", "roast_level": "light"},
@@ -200,148 +198,90 @@ async def test_similar_high_rated_brews_and_refinement_edge_cases(tmp_path: Path
         {"name": "Eth Washed B", "origin": "Ethiopia", "process": "Washed", "roast_level": "light"},
     )
 
-    base_recipe = {
-        "schema_version": 1,
-        "id": "eth-base-v1",
-        "name": "Eth Base",
-        "bean_id": b1.id,
-        "device": "xbloom-studio",
-        "dripper": "omni",
-        "dose_g": 15,
-        "ratio": 16.0,
-        "bypass_ml": 0,
-        "grinder": {"enabled": True, "size": 55, "rpm": 120},
-        "pours": [
-            {
-                "volume_ml": 80,
-                "temperature": 93,
-                "flow_ml_s": 3.0,
-                "pattern": "center",
-                "pause_s": 30,
-            },
-            {
-                "volume_ml": 80,
-                "temperature": 92,
-                "flow_ml_s": 3.0,
-                "pattern": "spiral",
-                "pause_s": 15,
-            },
-            {
-                "volume_ml": 80,
-                "temperature": 91,
-                "flow_ml_s": 3.0,
-                "pattern": "center",
-                "pause_s": 0,
-            },
+    hot_recipe = Recipe(
+        id="eth-hot-v1",
+        name="Eth Hot",
+        bean_id=b1.id,
+        dripper="omni",
+        dose_g=15,
+        ratio=16.0,
+        grinder=GrinderConfig(enabled=True, size=55, rpm=90),
+        pours=[
+            PourStep(volume_ml=80, temperature=93, flow_ml_s=3.0, pattern="center", pause_s=30),
+            PourStep(volume_ml=80, temperature=92, flow_ml_s=3.0, pattern="spiral", pause_s=15),
+            PourStep(volume_ml=80, temperature=91, flow_ml_s=3.0, pattern="center", pause_s=0),
         ],
-    }
-    _, _, load1 = await brew_service.load_recipe_to_device(cfg, base_recipe, cli_transport="sim")
-    brew_id = load1["brew_id"]
+    )
+    iced_recipe = Recipe(
+        id="eth-iced-v1",
+        name="Eth Iced",
+        bean_id=b1.id,
+        dripper="omni",
+        dose_g=15,
+        ratio=10.0,
+        ice_g=100,
+        grinder=GrinderConfig(enabled=True, size=50, rpm=90),
+        pours=[
+            PourStep(volume_ml=50, temperature=93, flow_ml_s=3.0, pattern="spiral", pause_s=30),
+            PourStep(volume_ml=50, temperature=92, flow_ml_s=3.0, pattern="circular", pause_s=15),
+            PourStep(volume_ml=50, temperature=90, flow_ml_s=3.0, pattern="center", pause_s=0),
+        ],
+    )
 
-    # Untasted brew must NOT appear in similar_high_rated_brews
-    ctx_untasted = journal_service.build_agent_context(cfg, bean_id=b2.id, include_simulated=True)
-    assert ctx_untasted["similar_high_rated_brews"] == []
+    def _save_real(recipe: Recipe, brew_id: str, minutes_ago: int) -> None:
+        store.save_brew(
+            BrewRecord(
+                id=brew_id,
+                created_at=datetime.now(UTC) - timedelta(minutes=minutes_ago),
+                bean_id=b1.id,
+                recipe_id=recipe.id,
+                recipe_hash=f"sha256:{brew_id}",
+                recipe_snapshot=recipe.model_dump(mode="json"),
+                compiled_summary={"wire_total_ml": recipe.total_pour_water_ml},
+                execution=BrewExecution(
+                    transport="ble",
+                    simulated=False,
+                    status="completed",
+                    planned_water_ml=recipe.total_pour_water_ml,
+                    reported_water_ml=float(recipe.total_pour_water_ml),
+                    start_command_sent=True,
+                ),
+            )
+        )
 
-    # High-score (5/5) brew DOES appear with recipe_summary AND refine locks baseline!
+    _save_real(hot_recipe, "brew_HOT001", 30)
+    _save_real(hot_recipe, "brew_HOT002", 20)
+    _save_real(iced_recipe, "brew_ICED01", 10)
+
+    # Untasted real brews do not appear in cross-bean taste_notes
+    ctx_untasted = journal_service.build_menu_context(cfg, bean_id=b2.id)
+    assert ctx_untasted["taste_notes"] == []
+
+    # Unrated feedback (overall=None) with defects surfaces in cross-bean taste_notes
+    # AND causes brew_HOT002 to be skipped as baseline in favor of clean brew_HOT001
     journal_service.record_tasting_feedback(
         cfg,
-        brew_id,
-        {"overall": 5, "balance": {"acidity": 1}, "defects": [], "raw_feedback": "惊艳"},
+        "brew_HOT002",
+        {"overall": None, "defects": ["sour"], "raw_feedback": "放凉略偏酸"},
     )
-    ctx_rated = journal_service.build_agent_context(cfg, bean_id=b2.id, include_simulated=True)
-    assert len(ctx_rated["similar_high_rated_brews"]) == 1
-    assert ctx_rated["similar_high_rated_brews"][0]["recipe_summary"]["grind_size"] == 55
+    ctx_noted = journal_service.build_menu_context(cfg, bean_id=b2.id)
+    assert len(ctx_noted["taste_notes"]) == 1
+    assert ctx_noted["taste_notes"][0]["brew"] == "brew_HOT002"
+    assert ctx_noted["taste_notes"][0]["said"] == "放凉略偏酸"
+    assert ctx_noted["taste_notes"][0]["defects"] == ["sour"]
 
-    ref_five = journal_service.suggest_refinement(cfg, brew_id)
-    assert ref_five.primary_change.parameter == "none"
+    # Bean 1 separates hot baseline and iced baseline cleanly (skipping defective brew_HOT002)
+    ctx_b1 = journal_service.build_menu_context(cfg, bean_id=b1.id)
+    assert ctx_b1["baseline"]["brew"] == "brew_HOT001"
+    assert any(s["brew"] == "brew_HOT002" for s in ctx_b1["baseline"]["skipped"])
+    assert ctx_b1["baseline_iced"]["brew"] == "brew_ICED01"
 
-    # Channeling defect triggers uneven-extraction coarsening
-    journal_service.record_tasting_feedback(
-        cfg, brew_id, {"overall": 2, "defects": ["channeling"], "raw_feedback": "明显通道"}
-    )
-    ref_chan = journal_service.suggest_refinement(cfg, brew_id)
-    assert ref_chan.primary_change.parameter == "grinder.size"
-    assert ref_chan.primary_change.proposed == 57
-    assert ref_chan.caution is not None
+    # Legacy v1/v2 saved snapshots with `suitability: null` still deserialize cleanly,
+    # while non-null `suitability` remains rejected by strict L1 validation.
+    import pytest
+    from pydantic import ValidationError
 
-    # Muddy at rpm=120 and last pour already 'center' must NEVER suggest center -> center!
-    journal_service.record_tasting_feedback(
-        cfg, brew_id, {"overall": 3, "defects": ["muddy"], "raw_feedback": "浑浊"}
-    )
-    ref_muddy = journal_service.suggest_refinement(cfg, brew_id)
-    assert ref_muddy.primary_change.current != ref_muddy.primary_change.proposed
-
-    # No-grind at 95 °C + sour must lengthen ratio (NOT 95 -> 95) and exclude 'ratio' from keep_unchanged
-    no_grind_95 = {
-        **base_recipe,
-        "id": "nogrind-95-v1",
-        "grinder": {"enabled": False, "size": None, "rpm": None},
-        "pours": [
-            {
-                "volume_ml": 80,
-                "temperature": 95,
-                "flow_ml_s": 3.0,
-                "pattern": "center",
-                "pause_s": 30,
-            },
-            {
-                "volume_ml": 80,
-                "temperature": 95,
-                "flow_ml_s": 3.0,
-                "pattern": "spiral",
-                "pause_s": 15,
-            },
-            {
-                "volume_ml": 80,
-                "temperature": 95,
-                "flow_ml_s": 3.0,
-                "pattern": "center",
-                "pause_s": 0,
-            },
-        ],
-    }
-    _, _, load2 = await brew_service.load_recipe_to_device(cfg, no_grind_95, cli_transport="sim")
-    journal_service.record_tasting_feedback(
-        cfg, load2["brew_id"], {"overall": 2, "defects": ["sour"], "raw_feedback": "尖酸"}
-    )
-    ref_ng95 = journal_service.suggest_refinement(cfg, load2["brew_id"])
-    assert ref_ng95.primary_change.parameter == "ratio"
-    assert ref_ng95.primary_change.proposed == 17.0
-    assert "ratio" not in ref_ng95.keep_unchanged
-
-    # No-grind at RT + sour must propose RT -> 90 (not "+2 °C")
-    no_grind_rt = {
-        **no_grind_95,
-        "id": "nogrind-rt-v1",
-        "pours": [
-            {
-                "volume_ml": 80,
-                "temperature": "RT",
-                "flow_ml_s": 3.0,
-                "pattern": "center",
-                "pause_s": 30,
-            },
-            {
-                "volume_ml": 80,
-                "temperature": "RT",
-                "flow_ml_s": 3.0,
-                "pattern": "spiral",
-                "pause_s": 15,
-            },
-            {
-                "volume_ml": 80,
-                "temperature": "RT",
-                "flow_ml_s": 3.0,
-                "pattern": "center",
-                "pause_s": 0,
-            },
-        ],
-    }
-    _, _, load3 = await brew_service.load_recipe_to_device(cfg, no_grind_rt, cli_transport="sim")
-    journal_service.record_tasting_feedback(
-        cfg, load3["brew_id"], {"overall": 2, "defects": ["sour"], "raw_feedback": "酸"}
-    )
-    ref_rt = journal_service.suggest_refinement(cfg, load3["brew_id"])
-    assert ref_rt.primary_change.parameter == "pours[0].temperature"
-    assert ref_rt.primary_change.current == "RT"
-    assert ref_rt.primary_change.proposed == 90
+    legacy_snap = {**hot_recipe.model_dump(mode="json"), "suitability": None}
+    assert Recipe.model_validate(legacy_snap).id == hot_recipe.id
+    with pytest.raises(ValidationError):
+        Recipe.model_validate({**hot_recipe.model_dump(mode="json"), "suitability": {"roast": []}})

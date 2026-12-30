@@ -245,6 +245,8 @@ def _is_meaningfully_different_structure(prev: Recipe, final: Recipe) -> bool:
         return True
 
     for bp, fp in zip(prev.pours, final.pours, strict=True):
+        if abs(float(bp.flow_ml_s) - float(fp.flow_ml_s)) >= 0.2:
+            return True
         if type(bp.temperature) is not type(fp.temperature):
             return True
         if isinstance(bp.temperature, str):
@@ -1016,25 +1018,18 @@ def resolve_request(
         if base_recipe.ice_g and target_dose != orig_dose:
             data["ice_g"] = max(10, round(base_recipe.ice_g * (target_dose / orig_dose)))
 
-        # Prevent stale ratio text inside method_name if ratio or structure changed
+        # Clear stale ratio/structure method_name when ratio or pours changed so truthful label is derived
         if abs(float(data["ratio"]) - float(base_recipe.ratio)) >= 0.05 or "pours" in overrides:
-            if data.get("method_name") and re.search(r"1:\d", str(data["method_name"])):
-                data["method_name"] = (
-                    re.sub(r"1:\d+(?:\.\d+)?\s*", "", str(data["method_name"])).strip() or None
-                )
-            en_loc = (data.get("i18n") or {}).get("en")
-            if (
-                isinstance(en_loc, dict)
-                and en_loc.get("method_name")
-                and re.search(r"1:\d", str(en_loc["method_name"]))
+            if "pours" in overrides or (
+                data.get("method_name") and re.search(r"1:\d", str(data["method_name"]))
             ):
-                en_loc["method_name"] = (
-                    re.sub(r"1:\d+(?:\.\d+)?\s*", "", str(en_loc["method_name"])).strip() or None
-                )
-            if "pours" in overrides:
-                data["method_name"] = f"自定义 {len(data['pours'])} 段手冲"
-                if isinstance(en_loc, dict):
-                    en_loc["method_name"] = f"Custom {len(data['pours'])}-Pour"
+                data["method_name"] = None
+            en_loc = (data.get("i18n") or {}).get("en")
+            if isinstance(en_loc, dict) and (
+                "pours" in overrides
+                or (en_loc.get("method_name") and re.search(r"1:\d", str(en_loc["method_name"])))
+            ):
+                en_loc["method_name"] = None
     else:
         # Full custom recipe path (`recipe` block)
         raw_rec = raw["recipe"]

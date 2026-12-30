@@ -164,16 +164,11 @@ def test_recipe_filtering_user_preferences_and_community_converter() -> None:
     iced = kb.list_recipes(group="iced")
     assert len(iced) >= 5
 
-    # User preference (1:17, 5 pours) boosts matching curated recipes to top
-    recs = kb.recommend_recipes(
-        process="Washed",
-        roast_level="light",
-        dripper="omni",
-        preferred_ratio=17.0,
-        preferred_pours=5,
-    )
-    assert recs[0]["ratio"] == 17.0
-    assert recs[0]["pour_count"] == 5
+    # Unbiased menu lists omni recipes without scoring bias; dictionary-free CJK search works
+    menu = kb.build_menu(dripper="omni", grinder_enabled=True)
+    assert menu["count"] >= 40
+    assert "recipe-1-17-five-pour-balanced" in menu["text"]
+    assert any("samo" in hit["id"] for hit in kb.search("低温闷蒸"))
 
     # Community hub detail conversion: maps cloud API patterns (1=center, 2=spiral, 3=circular)
     # and snaps invalid temp 96 -> 95 while passing float32 commit gate
@@ -282,76 +277,117 @@ def test_kb_show_resolves_all_yaml_ids_and_continuous_chinese_search() -> None:
     assert any("ethiopia" in h["id"] or "washed" in h["id"] for h in hits[:3])
 
 
-def test_two_stage_recommender_anti_regression_matrix() -> None:
+def test_no_hardcoded_coffee_semantics_dicts_in_src() -> None:
+    """AST anti-backslide guard: Python source must never embed coffee origin/process/flavor maps."""
+    src_root = REPO_ROOT / "src/xbloom_barista"
+    forbidden_zh = {
+        "水洗",
+        "日晒",
+        "蜜处理",
+        "厌氧",
+        "窨制",
+        "酵素",
+        "酒桶",
+        "蜜酿",
+        "二氧化碳",
+        "巴拿马",
+        "埃塞俄比亚",
+        "埃塞",
+        "哥伦比亚",
+        "肯尼亚",
+        "哥斯达黎加",
+        "危地马拉",
+        "印尼",
+        "巴西",
+        "瑰夏",
+        "帕卡马拉",
+        "波旁",
+        "卡杜拉",
+        "铁皮卡",
+        "草莓",
+        "蓝莓",
+        "柑橘",
+        "黑巧",
+        "焦糖",
+        "坚果",
+        "茉莉",
+        "花香",
+        "酒香",
+        "生产日期",
+    }
+    forbidden_en = {
+        "washed",
+        "natural",
+        "honey",
+        "anaerobic",
+        "co-ferment",
+        "coferment",
+        "infused",
+        "ethiopia",
+        "panama",
+        "colombia",
+        "kenya",
+        "geisha",
+        "gesha",
+        "bourbon",
+        "pacamara",
+        "strawberry",
+        "blueberry",
+        "citrus",
+        "jasmine",
+        "chocolate",
+        "caramel",
+    }
+
+    for py_file in sorted(src_root.rglob("*.py")):
+        rel = py_file.relative_to(src_root).as_posix()
+        if rel == "i18n.py":
+            continue
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=rel)
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.Dict, ast.Set, ast.List, ast.Tuple)):
+                continue
+            for child in ast.walk(node):
+                if isinstance(child, ast.Constant) and isinstance(child.value, str):
+                    for term in forbidden_zh:
+                        assert term not in child.value, (
+                            f"Hardcoded Chinese coffee semantics {term!r} forbidden in "
+                            f"{rel}:{child.lineno} ({child.value!r})"
+                        )
+                    low = child.value.lower()
+                    for term in forbidden_en:
+                        assert term not in low, (
+                            f"Hardcoded English coffee semantics {term!r} forbidden in "
+                            f"{rel}:{child.lineno} ({child.value!r})"
+                        )
+
+
+def test_menu_invariance_and_physical_filters() -> None:
     kb = KnowledgeBase(REPO_ROOT / "knowledge")
 
-    # 1. Dark roast + 1:17/5p user pref MUST NOT recommend a 94°C light-roast 1:17 recipe!
-    dark_recs = kb.recommend_recipes(
-        roast_level="dark",
-        dripper="omni",
-        preferred_ratio=17.0,
-        preferred_pours=5,
-    )
-    assert len(dark_recs) >= 1
-    assert any(tok in dark_recs[0]["id"] for tok in ("dark", "mandheling", "osmotic"))
+    # 1. Dripper hard gates: xpod menu contains only xpod recipes; omni menu only omni
+    xpod_menu = kb.build_menu(dripper="xpod", grinder_enabled=True)
+    assert xpod_menu["count"] >= 1
+    xpod_ids = re.findall(r"^([a-z0-9][a-z0-9-]+)\|", xpod_menu["text"], re.M)
+    assert len(xpod_ids) == xpod_menu["count"]
+    assert all(kb.get_recipe(rid).recipe.dripper == "xpod" for rid in xpod_ids)
 
-    # 2. xPod dripper filter is a hard gate
-    xpod_recs = kb.recommend_recipes(
-        roast_level="light",
-        dripper="xpod",
-        preferred_ratio=17.0,
-        preferred_pours=5,
-    )
-    assert len(xpod_recs) >= 1
-    assert all(r["dripper"] == "xpod" for r in xpod_recs)
+    omni_menu = kb.build_menu(dripper="omni", grinder_enabled=True)
+    assert omni_menu["count"] >= 40
+    omni_ids = re.findall(r"^([a-z0-9][a-z0-9-]+)\|", omni_menu["text"], re.M)
+    assert len(omni_ids) == omni_menu["count"]
+    assert all(kb.get_recipe(rid).recipe.dripper == "omni" for rid in omni_ids)
 
-    # 3. Iced flag is a hard gate (only iced recipes with ice_g)
-    iced_recs = kb.recommend_recipes(
-        roast_level="light",
-        varietal="Geisha",
-        dripper="omni",
-        iced=True,
-    )
-    assert len(iced_recs) >= 1
-    assert all("iced" in r["tags"] or "iced" in r["id"] for r in iced_recs)
-    assert all((r.get("ice_g") or 0) > 0 for r in iced_recs)
+    # 2. Iced section is partitioned purely by physical ice_g > 0 (never by tag/name keywords)
+    iced_section = omni_menu["text"].split("# 冰手冲", 1)[1].split("\n# ", 1)[0]
+    iced_ids = re.findall(r"^([a-z0-9][a-z0-9-]+)\|", iced_section, re.M)
+    assert len(iced_ids) >= 4
+    assert all((kb.get_recipe(rid).recipe.ice_g or 0) > 0 for rid in iced_ids)
 
-    # 4. Decaf process ranks decaf baseline #1 even with 1:17/5p user pref
-    decaf_recs = kb.recommend_recipes(
-        process="Decaf",
-        roast_level="medium",
-        dripper="omni",
-        preferred_ratio=17.0,
-        preferred_pours=5,
-    )
-    assert len(decaf_recs) >= 1
-    assert "decaf" in decaf_recs[0]["id"]
-
-    # 5. 'El Salvador' must NOT falsely match 'caramel' via 2-letter 'el' substring!
-    salv_recs = kb.recommend_recipes(origin="El Salvador", dripper="omni", limit=10)
-    for rec in salv_recs:
-        assert not any(reason.startswith("origin:el") for reason in rec["reasons"])
-
-    # 6. Specialty processes (anaerobic / enzyme / floral-infused) MUST beat plain origin-washed recipes
-    ana_eth = kb.recommend_recipes(
-        origin="埃塞俄比亚", process="低温慢速水洗厌氧", roast_level="light", dripper="omni"
-    )
-    assert ana_eth[0]["id"] == "recipe-anaerobic-washed-clean-four-pour"
-
-    enz_eth = kb.recommend_recipes(
-        origin="埃塞俄比亚", process="酵素水洗", roast_level="light", dripper="omni"
-    )
-    assert enz_eth[0]["id"] == "recipe-anaerobic-washed-clean-four-pour"
-
-    inf_eth = kb.recommend_recipes(
-        origin="埃塞俄比亚", process="水洗+鲜花窨制", roast_level="light", dripper="omni"
-    )
-    assert inf_eth[0]["id"] == "recipe-samo-bloom-low-temp-aroma"
-
-    plain_eth = kb.recommend_recipes(
-        origin="埃塞俄比亚", process="水洗", roast_level="light", dripper="omni"
-    )
-    assert plain_eth[0]["id"] == "recipe-ethiopia-yirgacheffe-floral"
+    # 3. No-grinder menu includes curated no-grinder recipes and stays deterministic
+    ng_menu = kb.build_menu(dripper="omni", grinder_enabled=False)
+    assert ng_menu["count"] >= 1
+    assert ng_menu["text"] == kb.build_menu(dripper="omni", grinder_enabled=False)["text"]
 
 
 def test_community_converter_rejects_missing_fields_over9_and_non_studio() -> None:

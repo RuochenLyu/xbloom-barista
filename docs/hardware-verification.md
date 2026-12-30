@@ -71,7 +71,7 @@ xbar device info
 ### H5 — 首杯完整冲煮与品鉴闭环
 - [ ] 运行 `xbar brew load <recipe.yaml> --transport ble --watch 180 --json`，随后**手动按下机身旋钮**物理确认启动。
 - [ ] 确认 `XBAR_HOME/brews/` 已落盘冲煮记录与遥测摘要。
-- [ ] 通过 `xbar journal feedback <brew_id> --notes "..." ...` 录入品鉴，并检查 `xbar refine <brew_id>` 生成的下一杯单变量微调建议。
+- [ ] 通过 `xbar journal feedback <brew_id> --notes "..." ...` 录入品鉴，并在下次 `xbar context --bean <bean_id> --json` 中确认喝感原话已纳入记忆。
 
 ### H6 — 扩展能力验证（H1–H5 全部通过后）
 - [ ] 验证免研磨模式（`knowledge/archetypes/external-grinder-no-grind.yaml`，指令 `8004`）。

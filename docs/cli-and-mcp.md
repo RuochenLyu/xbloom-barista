@@ -14,8 +14,7 @@
 | 命令 | 说明 |
 |---|---|
 | `xbar doctor [--redact] [--json]` | 检查 Python、可写目录、可选扩展（`bleak`/`aiohttp`/`mcp`）与待真机验收项；`--redact` 脱敏本机路径方便分享排障 |
-| `xbar context [--menu] [--dripper ...] [--no-grinder] [--bean <id>] [--bean-file <file\|->] [--verbose] [--json]` | 一步去重建档并聚合上下文；加 `--menu` 返回大模型咖啡师全量无偏置菜单、参数级同批/跨批历史、基线与跨豆喝感原话（不加 `--menu` 兼容旧版规则推荐） |
-| `xbar refine <brew_id> [--json]` | 基于品鉴反馈运行确定性单变量微调引擎（含通道效应识别、高分锁定基准与免研磨温域保护） |
+| `xbar context [--menu] [--dripper ...] [--no-grinder] [--bean <id>] [--bean-file <file\|->] [--verbose] [--json]` | 一步去重建档并聚合上下文，默认始终返回无打分偏置的全量兼容菜单、参数级同批/跨批历史、基线与跨豆喝感原话（封顶 `<= 10 KiB`） |
 
 ### 2. 知识库与 2,000+ 官方/社区配方
 | 命令 | 说明 |
@@ -49,7 +48,7 @@
 | `xbar device watch --duration N [--record-trace file.jsonl]` | 只读监听实时电子秤/旋钮事件并可选录制 JSONL 轨迹 |
 | `xbar brew plan [<file\|->] [--request <file\|->] [--water-source tank\|plumbed]` | 离线预演仅上膛指令计划，或通过 `--request` 预演大模型决策（含 ±2 mL 提交门对齐与 `E_NEEDS_REASON` 软护栏）并冻结 24h 不可变 `plan_id` |
 | `xbar brew load [<file\|->] [--request <file\|->] [--plan <id>] [--transport sim\|ble] [--auto-switch-pro] [--post-brew-mode ...] [--watch N]` | **仅上膛加载配方**（永不发送启动指令），支持直接配方、`--request` 或冻结 `--plan` |
-| `xbar brew start [<file\|->] [--request <file\|->] [--plan <id>] [--bean-file <file\|->] [--ice-ready] [--auto-switch-pro] [--post-brew-mode ...] [--card-copy "..."] [--background/--foreground] [--again]` | **可选远程自动开冲（`8002`）**：需开启 `allow_remote_start = true`；支持 `--request` / `--plan` / 配方 / 旧版 `--bean-file`，统一物理参数防重与冰确认门禁，冲完自动出卡并按 `post_brew_mode` 切回预制/原模式 |
+| `xbar brew start [<file\|->] [--request <file\|->] [--plan <id>] [--ice-ready] [--auto-switch-pro] [--post-brew-mode ...] [--card-copy "..."] [--background/--foreground] [--again]` | **可选远程自动开冲（`8002`）**：需开启 `allow_remote_start = true`；支持 `--request` / `--plan` / 配方文件，统一物理参数防重与冰确认门禁，冲完自动出卡并按 `post_brew_mode` 切回预制/原模式 |
 | `xbar brew result <brew_id> [--wait N] [--confirm-finished] [--card/--no-card]` | 查询精简冲煮进度或获取最终 `BrewSummary`、文字卡、`water_enough_at_end` 与 1080×1080 高清 PNG 分享卡（默认不保留重复 SVG）；`--confirm-finished` 用于在电脑重启中断后按用户目视确认结单 |
 | `xbar brew stop` / `xbar brew cancel` | 已上膛时卸除配方，冲煮中发送停止指令（**冲煮中途停止尚未实机验证**，紧急情况请直接断电） |
 | `xbar preset plan <slots.yaml>` | 校验 A/B/C 三槽清单并生成确认哈希 `plan_hash` |
@@ -105,10 +104,10 @@ language = "zh"                    # "zh"（默认）| "en"
 `xbar-mcp` 同时兼容 **`mcp 2.x`（`MCPServer`）** 与 **`mcp 1.x`（`FastMCP`）**，所有工具统一返回结构化 JSON（失败时同时返回 `error` 与 `errors[]`），**永不注册**裸蓝牙写入工具；`brew_load` 严格仅上膛，`brew_start` 受 `allow_remote_start = true` 门禁控制（默认拒绝）。
 
 ### 已注册工具列表
-- 环境与设备：`doctor`、`device_status`、`device_set_mode`、`brew_plan`（离线预演并冻结 `plan_id`）、`brew_load`（严格仅上膛，支持 `request_yaml`/`plan_id`）、`brew_start`（需本机开启 `allow_remote_start`，支持 `request_yaml`/`plan_id`/`recipe_yaml`/`bean_yaml`）、`brew_result`（查进度与结果卡）、`brew_stop`（穿透监听锁停止）
+- 环境与设备：`doctor`、`device_status`、`device_set_mode`、`brew_plan`（离线预演并冻结 `plan_id`）、`brew_load`（严格仅上膛，支持 `request_yaml`/`plan_id`）、`brew_start`（需本机开启 `allow_remote_start`，支持 `request_yaml`/`plan_id`/`recipe_yaml`）、`brew_result`（查进度与结果卡）、`brew_stop`（穿透监听锁停止）
 - 配方校验：`recipe_validate`、`recipe_normalize`
 - 知识库与社区：`kb_search`、`kb_show`、`kb_list_recipes`、`community_search`、`community_get_recipe`
-- 豆子与品鉴闭环：`bean_add`、`get_brew_context`、`journal_feedback`、`suggest_refinement`
+- 豆子与品鉴闭环：`bean_add`、`get_brew_context`、`journal_feedback`
 
 ### MCP 客户端配置示例
 

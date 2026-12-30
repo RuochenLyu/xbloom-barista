@@ -72,7 +72,7 @@ If you are validating a new firmware build or preparing a sanitized trace PR, ru
 ### H5 — First Real Brew & Tasting Loop
 - [ ] Run `xbar brew load <recipe.yaml> --transport ble --watch 180 --json`, then press the physical dial on the machine to start.
 - [ ] Verify brew record is saved in `XBAR_HOME/brews/` with telemetry summary.
-- [ ] Record tasting feedback via `xbar journal feedback <brew_id> ...` and inspect `xbar refine <brew_id> --lang en`.
+- [ ] Record tasting feedback via `xbar journal feedback <brew_id> ...` and verify the note appears in `xbar context --bean <bean_id> --json` for the next cup.
 
 ### H6 — Extended Capabilities (After H1–H5 Pass)
 - [ ] Verify no-grind (`knowledge/archetypes/external-grinder-no-grind.yaml`, cmd `8004`) behavior on your firmware.

@@ -30,7 +30,6 @@ The authoritative machine-readable JSON Schema lives at [recipe.schema.json](../
 
 ### Open-Source Curation & Bilingual Fields
 - `tags`: searchable lowercase tags (e.g., `["washed", "light", "omni", "hot", "floral"]`)
-- `suitability`: optional structured applicability block (`roast_levels`, `processes`, `brew_style`) for the two-stage recommender
 - `provenance`: `source`, `author`, `method`, `verified_on_hardware` (must be truthfully set to `false` until verified on a physical unit), `firmware_version`, `target_profile` (Chinese default), `rationale` (Chinese default)
 - `notes`: Chinese default preparation/usage notes
 - `i18n.en`: English localization block (`name`, `notes`, `target_profile`, `rationale`)

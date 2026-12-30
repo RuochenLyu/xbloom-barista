@@ -41,11 +41,14 @@ async def test_mcp_safety_boundary_opt_in_brew_start_and_tools_cleanly(
     tools = await server.list_tools()
     tool_names = {tool.name for tool in tools}
 
-    # Safety boundary: never expose raw BLE write; expose high-cohesion v2 tools
+    # Safety boundary: never expose raw BLE write or retired refine heuristics; expose v3 tools
     assert "raw_ble_write" not in tool_names
+    assert "suggest_refinement" not in tool_names
     assert {
         "doctor",
         "device_set_mode",
+        "get_brew_context",
+        "brew_plan",
         "brew_load",
         "brew_start",
         "brew_result",
@@ -111,7 +114,7 @@ async def test_mcp_safety_boundary_opt_in_brew_start_and_tools_cleanly(
             "brew_start",
             {
                 "recipe_yaml": sample_yaml,
-                "bean_yaml": "name: 翡翠庄园绿标钻石山\norigin: 巴拿马\nprocess: 水洗\n",
+                "bean_yaml": "name: 波奎特绿标水洗\norigin: 巴拿马\nprocess: 水洗\n",
                 "card_copy": "预计入口是清亮的柑橘和红茶香，放温后枫糖甜更明显。",
                 "transport": "sim",
             },
@@ -135,7 +138,7 @@ async def test_mcp_safety_boundary_opt_in_brew_start_and_tools_cleanly(
     assert stopped["ok"] is True
     assert stopped["data"]["cancelled"] is True
 
-    # 7. device_set_mode + single-shot brew_start(bean_yaml=...) warnings & iced gate
+    # 7. device_set_mode + unbiased get_brew_context warnings + request_yaml iced gate
     mode_res = _extract_tool_json(
         await server.call_tool("device_set_mode", {"mode": "auto", "transport": "sim"})
     )
@@ -144,13 +147,26 @@ async def test_mcp_safety_boundary_opt_in_brew_start_and_tools_cleanly(
     assert mode_res["data"]["switched"] is True
 
     bean_with_warns = (
-        "name: MCP 单次直冲豆\norigin: 巴拿马\nvarietal: 瑰夏\nvariety: 波旁\n"
+        "name: MCP 测试豆\norigin: 巴拿马\nvarietal: 瑰夏\nvariety: 波旁\n"
         "process: 水洗\nroast_level: light\nunknown_col: ignored\n"
+    )
+    ctx_res = _extract_tool_json(
+        await server.call_tool("get_brew_context", {"bean_yaml": bean_with_warns})
+    )
+    assert ctx_res["ok"] is True
+    assert ctx_res["menu"]["count"] >= 40
+    assert {"W_BEAN_ALIAS_CONFLICT", "W_BEAN_UNKNOWN_FIELDS_IGNORED"} <= {
+        w["code"] for w in ctx_res["warnings"]
+    }
+    ctx_bean_id = ctx_res["bean"]["id"]
+
+    iced_req = (
+        f"bean: {ctx_bean_id}\nbase: recipe-omni-iced-1-10-bright-three-pour\nwhy: 冰手冲验证\n"
     )
     iced_denied = _extract_tool_json(
         await server.call_tool(
             "brew_start",
-            {"bean_yaml": bean_with_warns, "iced": True, "transport": "sim"},
+            {"request_yaml": iced_req, "transport": "sim"},
         )
     )
     assert iced_denied["ok"] is False
@@ -160,25 +176,17 @@ async def test_mcp_safety_boundary_opt_in_brew_start_and_tools_cleanly(
     bad_combo = _extract_tool_json(
         await server.call_tool(
             "brew_start",
-            {"recipe_yaml": sample_yaml, "dose_g": 18, "transport": "sim"},
+            {"request_yaml": iced_req, "bean_yaml": bean_with_warns, "transport": "sim"},
         )
     )
     assert bad_combo["ok"] is False
     assert bad_combo["error"]["code"] == "E_SCHEMA"
 
-    one_shot = _extract_tool_json(
+    iced_started = _extract_tool_json(
         await server.call_tool(
             "brew_start",
-            {
-                "bean_yaml": bean_with_warns,
-                "dose_g": 16,
-                "goal": "sweet",
-                "transport": "sim",
-            },
+            {"request_yaml": iced_req, "ice_ready": True, "transport": "sim"},
         )
     )
-    assert one_shot["ok"] is True
-    assert one_shot["data"]["brew_started"] is True
-    assert {"W_BEAN_ALIAS_CONFLICT", "W_BEAN_UNKNOWN_FIELDS_IGNORED"} <= {
-        w["code"] for w in one_shot["warnings"]
-    }
+    assert iced_started["ok"] is True
+    assert iced_started["data"]["brew_started"] is True

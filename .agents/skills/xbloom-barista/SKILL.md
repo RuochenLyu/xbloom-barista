@@ -26,7 +26,7 @@ description: >-
   - `brew start` 若因蓝牙连接切到后台，**静默等待**，不发「正在连接设备、稍等几秒…」过渡废话。
   - 等待出杯期间**彻底静默**，不播报「闷蒸完成 / 已注水 180 mL」等中间进度，除非用户主动追问。
 - **少问多做、说人话、不用代码反引号**：正文中用自然排版（如 `15g / 240mL · 研磨 54`），**绝不在聊天里露出 `brew_01MA...`、`p_...` 等内部 ID 或满屏反引号**；仅在用户主动追问时再展开细节。
-- **默认值与豆袋容错**：未特别说明时默认 **15g 粉**；豆袋漏标烘焙度/品种/海拔时合理推断并留空不确定项，不反问打断；建档 `name` 写干净的豆名/庄园名（如 `翡翠庄园绿标钻石山`），**不要把国家和处理法塞进豆名**。
+- **默认值与豆袋容错**：未特别说明时默认 **15g 粉**；豆袋漏标烘焙度/品种/海拔时合理推断并留空不确定项，不反问打断；建档 `name` 写干净的豆名/庄园名（如 `沃卡村 萨卡罗`），**不要把国家和处理法塞进豆名**。
 - **参考文档按需查阅**：正常冲煮直接按下面步骤执行；仅在排障、手动调复杂配方或深度参考时再读 [ble-safety.md](./references/ble-safety.md)、[recipe-design.md](./references/recipe-design.md)、[cli-contract.md](./references/cli-contract.md)、[tasting-loop.md](./references/tasting-loop.md)。
 
 ## 硬性安全与诚实红线（绝不可违反）
@@ -49,17 +49,19 @@ description: >-
 
 ### 第 1 步：读豆袋 + 取无偏置菜单与记忆（`xbar context --menu`）
 
-无论用户是「只发豆袋」还是「放好豆子直接冲」，先静默执行一次 `context --menu`（本地 ~0.3s，不连机），拿到豆子建档、设备就绪态、同批次与跨批次历史实参（`cups` / `baseline` / `other_batches`）、跨豆喝感原话（`taste_notes`）以及按流派分组、**无打分无偏置**的全部兼容冲煮菜单（`menu`）：
+无论用户是「只发豆袋」还是「放好豆子直接冲」，先静默执行一次 `context`（本地 ~0.3s，不连机），拿到豆子建档、设备就绪态、同批次与跨批次历史实参（`cups` / `baseline` / `other_batches`）、跨豆喝感原话（`taste_notes`）以及按流派分组、**无打分无偏置**的全部兼容冲煮菜单（`menu`）。
+
+**建档规范**：`name` / `roaster` / `origin` / `process` 按用户当前语言并**尽量照豆袋原文填写**，不要擅自改写或中英混译（确保重扫自然去重且结果卡原样展示；极少数同名同烘焙商但确属不同批次/处理法时可加 `fork: true` 显式建新档）。
 
 ```bash
 xbar context --menu --bean-file - --json <<'EOF'
-name: 翡翠庄园绿标钻石山
-origin: 巴拿马
-varietal: 瑰夏
-process: 水洗
+name: <豆名>
+roaster: <烘焙商>
+origin: <国家/产区>
+process: <处理法原文>
 roast_level: light
 roast_date: 2026-12-10
-tasting_notes: [柑橘, 红茶, 枫糖, 无花果]
+tasting_notes: [柑橘, 红茶, 枫糖]
 EOF
 ```
 
@@ -75,8 +77,8 @@ EOF
   - **已喝过且无不满、用户没提新要求**：默认稳定复现——`base` 直接填 `baseline.brew`（显式杯 ID，不改参数，`intent: repeat`）；若 `baseline` 为空但 `other_batches` 有老批次记录，可参考老批次再按新包养豆天数微调。
   - **上一杯有不满或用户提了明确口味方向**：从对应历史杯或最契合的菜单基底出发，**单变量或双变量微调**（`intent: adjust`），方便下杯归因。
   - **新豆，或用户明确说「换个思路 / 换个冲法」**：通览整张 `menu`（菜单顺序与豆子无关，不要只盯前几行），按豆性选真正对路的流派结构；老豆换玩法时标记 `intent: explore`（必须真正改变注水结构/温度曲线/节奏，而不是只把研磨挪两格；未获认可的尝鲜杯不会覆盖原基线）。
-- **咖啡科学心法 & 发挥 xBloom Studio 硬件天花板**：
-  - **烘焙度定温区与粗细**，**处理法定搅动与控温**：高密度浅烘水洗/瑰夏可走 92–94°C + 100–120 RPM 高清澈；厌氧/酵素/热冲击/重发酵易萃出杂味，倾向偏低水温（86–90°C）、偏粗研磨（58–62）、低转速（80 RPM）与温柔中心收尾；鲜花窨制/极高香批次善用 xBloom 的**即时变温优势**（如 65°C 低温闷蒸锁香再升 92°C）。
+- **发挥你的咖啡专业判断与 xBloom Studio 硬件天花板**：
+  - 结合豆子的烘焙度、处理法、产区、养豆天数、历史杯记录与用户偏好自主设计萃取策略（需要查具体设备/萃取原理时可按需调用 `xbar kb search` 查阅 `knowledge/` 文档）。
   - **善用机器全部维度**（不必局限于固定模板，通过 `set` 3 行就能表达）：`dose_g`、`ratio`、`grind`（本机 1–80 刻度，Omni 常规 48–68，**切勿套用 C40 格数或微米数**）、`rpm`（60–120 步进 10）、`temp_shift`（整体平移数字温度）、`at`（按 1 起的段号精确改单段 `temperature`/`volume_ml`/`pause_s`/`flow_ml_s`/`pattern`/`agitate_before`/`agitate_after`），或需要全新结构时直接给完整 `pours` / `recipe`。
   - **克制原则**：基底本身已经很合适就不要为了显得专业而硬改；每处改动都要说得出真理由（写进 `why`）。
   - **注意实测时长与物理条件**：`cups[].t`（实际/预计注水秒数）显著偏慢可作为参考线索，但别武断下诊断；菜单里标 `[需手兑]` 或冰手冲 `+XXg冰` 需要用户配合，**绝不在用户未明确同意时默认选用**；单段尽量不超过 127 mL（>127 mL 分块尚未实机验证）。
@@ -87,15 +89,15 @@ EOF
 
 ```yaml
 bean: <context.bean.id>
-base: recipe-anaerobic-washed-clean-four-pour   # 菜单 ID、个人配方 ID，或 baseline.brew 历史杯 ID
+base: <菜单 ID / 个人配方 ID / baseline.brew 历史杯 ID>
 set:                                            # 可选，只写要改的 1–3 项；若菜单基底原粉量≠15g，必须显式写 dose_g（默认 15，或按用户要求写）
   dose_g: 15
-  grind: 60
+  grind: 58
   at:
-    1: {temperature: 65, pause_s: 45}
+    1: {temperature: 90, pause_s: 40}
 intent: new                                     # 可省（程序自动推断）；换玩法时显式写 explore
-why: 酵素水洗香气重，控温四段配 65°C 低温闷蒸锁香并防过萃。
-card_copy: 预计入口是干净草莓与白桃果甜，尾韵清甜柔和。
+why: <简短真实的咖啡师调参理由>
+card_copy: <预计入口风味一句话（可选）>
 ```
 
 - **A. 用户本轮明确说「豆子放好了，直接冲 / 开始」且 `ready.allow_remote_start == true`**：
@@ -111,7 +113,7 @@ card_copy: 预计入口是干净草莓与白桃果甜，尾韵清甜柔和。
     - `E_RECIPE_INCONSISTENT`：读取 `errors[0].details.fixes`（含已验可编译的 `keep_pours` / `keep_ratio`），按咖啡师意图挑一个重发。
     - `E_NEEDS_REASON`（6 项软护栏：`dose` / `grind` / `ratio` / `temp` / `structure` / `chunk`）：先排查是否笔误；确认是有意突破常规的设计时，按 `errors[0].details.retry_with` 补上 `confirm_outliers: [...]` 与清楚的 `why` 重发（**切勿预先填满 `confirm_outliers`**）。
   - 确认 `brew_started == true && deduplicated == false` 后，发 **1 句简短自然的开冲回复**（交代豆名、冲法/核心思路、核心参数与大概耗时），随即进入第 4 步静默等待：
-    > 例：开冲了，这支**西达摩厌氧**我选了控温清甜四段（90→86°C · 研磨 60 · 15g / 240mL），避开高温酒感杂味，大概 3 分半好。
+    > 例：开冲了，这支**肯尼亚水洗**我选了四段阶梯降温（93→90°C · 研磨 56 · 15g / 240mL），拉高甜感柔化酸度，大概 3 分半好。
 
 - **B. 用户只发了豆袋照片（尚未说开始）**：
   - 调用 `xbar brew plan --request - --json`（MCP：`brew_plan(request_yaml=...)`）完成校验并冻结 `plan_id`（不连机、不写日志），然后用极简 2–3 句介绍这杯打算怎么冲、为什么这么配，等用户说「开始」后直接执行冻结快照：
@@ -146,9 +148,9 @@ xbar brew result <brew_id> --wait 300 --json
 - **随口聊喝感，静默入账（绝不改开源仓）**：
   - 无论用户是在喝完后随口聊（「刚才那杯放凉有点酸」），还是第二天冲下一杯时顺带提了一句（「昨天那杯花魁王有点水，今天浓一点直接冲」），先根据 `context.recent_brews` / `cups` 锁定明确的 `brew_id`（若真在两支不同豆间有歧义才问一句），静默调用：
     ```bash
-    xbar journal feedback <brew_id> --notes "<用户原话>" [--overall 1..5] [--defect sour|bitter|astringent|weak|muddy|channeling] --json
+    xbar journal feedback <brew_id> --notes "<用户原话>" [--overall 1..5] [--defect sour|bitter|astringent|watery|muddy|channeling|hollow|under_extracted|too_strong] --json
     ```
-    - **结构化归因闭环**：不要追问用户打分；但如果原话已明确表达风味缺陷（如「放凉偏酸」→ `--defect sour`、「太苦发涩」→ `--defect bitter --defect astringent`、「偏水」→ `--defect weak`）或明确喜好（如「很惊艳/特别顺口」→ `--overall 5`、「不好喝/很酸」→ `--overall 2`），顺手一并传入 `--defect` / `--overall`，这样下次 `context --menu` 才能自动跳过缺陷杯、把高分尝鲜杯转正为 `baseline`；若只是中性补充说明则只传 `--notes`（幂等追加且保留既有评分与缺陷）。
+    - **结构化归因闭环**：不要追问用户打分；但如果原话已明确表达风味缺陷（如「偏酸」→ `--defect sour`、「苦涩」→ `--defect bitter --defect astringent`、「偏水/寡淡」→ `--defect watery`）或明确喜好（如「很惊艳/特别顺口」→ `--overall 5`、「不好喝/很酸」→ `--overall 2`），顺手一并传入 `--defect` / `--overall`，这样下次 `context` 才能自动跳过缺陷杯、把高分尝鲜杯转正为 `baseline`；若只是中性补充说明则只传 `--notes`（幂等追加且保留既有评分与缺陷）。
     - **绝不修改**仓库 `knowledge/` 里的开源配方。
 - **随时切换模式**：手动切 Pro / 预制（Auto）时调用 `xbar device mode pro|auto --json`；在 `~/.xbloom-barista/config.toml` 开启 `auto_switch_pro = true` 与 `post_brew_mode = "auto"` 后冲前自动切 Pro、冲完自动切回预制。
 - **连续冲第二杯**：若开冲遇 `ui_state=36` 或低水量，报错会把全部阻塞项合并在 `errors[0].details.blockers` 里（无需再查 `device status`），直接合并成一句话告知用户；同配方 15 分钟内真要再来一杯传 `--again`。日常隔几天新开一段对话响应更快。

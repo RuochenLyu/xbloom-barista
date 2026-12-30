@@ -207,19 +207,6 @@ class RecipeLocaleText(StrictModel):
     rationale: str | None = Field(default=None, description="Localized extraction rationale")
 
 
-class RecipeSuitability(StrictModel):
-    """Optional structured matching metadata for two-stage recipe recommendation."""
-
-    roast_levels: list[RoastLevel] = Field(default_factory=list)
-    processes: list[str] = Field(default_factory=list)
-    brew_style: BrewStyle | None = None
-    origins: list[str] = Field(default_factory=list)
-    varietals: list[str] = Field(default_factory=list)
-    rest_days_min: int | None = Field(default=None, ge=0, le=180)
-    rest_days_max: int | None = Field(default=None, ge=0, le=365)
-    flavor_targets: list[str] = Field(default_factory=list)
-
-
 class RecipeProvenance(StrictModel):
     source: Literal["agent", "human", "archetype", "curated", "community", "refinement"] = "agent"
     archetype: str | None = None
@@ -275,16 +262,20 @@ class Recipe(StrictModel):
         default_factory=list,
         description="Searchable metadata tags (process, roast, dripper, style, origin)",
     )
-    suitability: RecipeSuitability | None = Field(
-        default=None,
-        description="Optional structured applicability metadata for recipe recommendation",
-    )
     provenance: RecipeProvenance | None = None
     notes: str | None = None
     i18n: dict[str, RecipeLocaleText] = Field(
         default_factory=dict,
         description="Optional localized text overrides keyed by language code (e.g. 'en')",
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _strip_legacy_suitability_null(cls, data: Any) -> Any:
+        """Allow loading v1/v2 saved recipe YAML & brew snapshots that serialized `suitability: null`."""
+        if isinstance(data, dict) and "suitability" in data and data["suitability"] is None:
+            return {k: v for k, v in data.items() if k != "suitability"}
+        return data
 
     @field_validator("id", mode="before")
     @classmethod
@@ -487,7 +478,7 @@ class SlotManifest(StrictModel):
 
 
 # ---------------------------------------------------------------------------
-# Bean, Brew Journal, Tasting & Refinement Models
+# Bean, Brew Journal & Tasting Models
 # ---------------------------------------------------------------------------
 class Bean(StrictModel):
     schema_version: Literal[1] = 1
@@ -662,22 +653,3 @@ class BrewRecord(StrictModel):
         if v is None:
             return None
         return _validate_safe_identifier(v, "bean_id")
-
-
-class RefinementChange(StrictModel):
-    parameter: str
-    current: Any
-    proposed: Any
-    delta_desc: str
-    reason: str
-
-
-class RefinementSuggestion(StrictModel):
-    brew_id: str
-    base_recipe_id: str
-    diagnosis: str
-    confidence: Literal["high", "medium", "low"]
-    primary_change: RefinementChange
-    alternative_changes: list[RefinementChange] = Field(default_factory=list)
-    keep_unchanged: list[str] = Field(default_factory=list)
-    caution: str | None = None

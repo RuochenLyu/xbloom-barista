@@ -97,51 +97,27 @@ def contrast_ratio(color_a: str, color_b: str) -> float:
 
 def compute_coffee_hsl(
     *,
-    process: str | None,
+    process: str | None = None,
     roast_level: str | None = "unknown",
     tasting_notes: list[str] | None = None,
     neutral: bool = False,
 ) -> tuple[float, float, float]:
-    """Deterministic coffee-spectrum HSL from process, tasting notes, and roast level."""
+    """Deterministic coffee-spectrum HSL driven solely by the closed ``RoastLevel`` enum."""
+    _ = (process, tasting_notes)
     if neutral:
         return (30.0, 8.0, 40.0)
 
-    proc = (process or "").strip().lower()
-    if any(k in proc for k in ("日晒", "日曬", "natural", "sun")):
-        hue, sat_bias = 10.0, 2.0
-    elif any(k in proc for k in ("蜜", "honey", "pulped")):
-        hue, sat_bias = 30.0, 6.0
-    elif any(k in proc for k in ("厌氧", "厭氧", "anaerobic", "酒", "wine")):
-        hue, sat_bias = 356.0, -4.0
-    elif any(k in proc for k in ("湿刨", "濕刨", "wet-hulled", "giling")):
-        hue, sat_bias = 20.0, -6.0
-    elif any(k in proc for k in ("水洗", "washed", "wash")):
-        hue, sat_bias = 21.0, 4.0
-    else:
-        hue, sat_bias = 22.0, 0.0
-
-    notes_blob = " ".join(tasting_notes or []).lower()
-    if any(k in notes_blob for k in ("莓", "草莓", "蓝莓", "覆盆子", "红酒", "berry", "wine")):
-        hue -= 3.5
-    elif any(
-        k in notes_blob for k in ("柑橘", "柠檬", "橙", "白桃", "杏", "茉莉", "citrus", "peach")
-    ):
-        hue += 2.5
-    elif any(k in notes_blob for k in ("黑巧", "可可", "雪松", "chocolate", "cocoa")):
-        sat_bias -= 6.0
-
-    roast_table: dict[str, tuple[float, float]] = {
-        "ultra_light": (42.0, 52.0),
-        "light": (39.0, 51.0),
-        "light_medium": (36.0, 48.0),
-        "medium": (31.5, 43.0),
-        "medium_dark": (25.0, 32.0),
-        "dark": (19.5, 23.0),
-        "unknown": (37.5, 49.0),
+    # Pure roast-spectrum coffee palette (warm amber -> chestnut -> deep espresso)
+    roast_table: dict[str, tuple[float, float, float]] = {
+        "ultra_light": (25.0, 52.0, 42.0),
+        "light": (23.0, 51.0, 39.0),
+        "light_medium": (21.5, 48.0, 36.0),
+        "medium": (20.0, 43.0, 31.5),
+        "medium_dark": (18.5, 32.0, 25.0),
+        "dark": (17.0, 23.0, 19.5),
+        "unknown": (22.0, 49.0, 37.5),
     }
-    base_l, base_s = roast_table.get((roast_level or "unknown").strip().lower(), (37.5, 49.0))
-    sat = max(18.0, min(60.0, base_s + sat_bias))
-    return (hue, sat, base_l)
+    return roast_table.get((roast_level or "unknown").strip().lower(), (22.0, 49.0, 37.5))
 
 
 # ---------------------------------------------------------------------------
@@ -489,11 +465,13 @@ def _downsample_points(
     return [points[round(i * step)] for i in range(max_points)]
 
 
-def _stage_label(index: int, total: int, lang: Language) -> str:
+def _stage_label(index: int, total: int, lang: Language, *, has_bloom: bool = True) -> str:
     if total <= 1:
         return "注水" if lang == "zh" else "Pour"
     if index == 0:
-        return "闷蒸" if lang == "zh" else "Bloom"
+        if has_bloom:
+            return "闷蒸" if lang == "zh" else "Bloom"
+        return "第一段" if lang == "zh" else "Pour 1"
     if index == total - 1:
         return "收尾" if lang == "zh" else "Finish"
     if lang == "zh":
@@ -511,6 +489,7 @@ def build_planned_curve_and_stages(
     t_cur = 0.0
     v_cur = 0
     total = len(recipe.pours)
+    has_bloom = total >= 2 and int(recipe.pours[0].pause_s) > 0
 
     for idx, pour in enumerate(recipe.pours):
         pour_dur = round(pour.volume_ml / max(0.5, float(pour.flow_ml_s)), 2)
@@ -520,7 +499,7 @@ def build_planned_curve_and_stages(
         pts.append((end_s, float(v_cur)))
         stages.append(
             BrewStageSummary(
-                label=_stage_label(idx, total, lang),
+                label=_stage_label(idx, total, lang, has_bloom=has_bloom),
                 start_s=start_s,
                 end_s=end_s,
                 target_ml=int(pour.volume_ml),
@@ -662,70 +641,10 @@ def _align_stages_to_telemetry(
     return aligned
 
 
-_ZH_PROCESS_DISPLAY: dict[str, str] = {
-    "washed": "水洗",
-    "natural": "日晒",
-    "honey": "蜜处理",
-    "anaerobic": "厌氧",
-    "anaerobic natural": "厌氧日晒",
-    "anaerobic washed": "厌氧水洗",
-    "decaf": "低因",
-    "wet-hulled": "湿刨",
-}
-
-_EN_PROCESS_DISPLAY: dict[str, str] = {
-    "水洗": "Washed",
-    "日晒": "Natural",
-    "日曬": "Natural",
-    "蜜处理": "Honey",
-    "红蜜": "Red Honey",
-    "黑蜜": "Black Honey",
-    "黄蜜": "Yellow Honey",
-    "厌氧": "Anaerobic",
-    "厌氧日晒": "Anaerobic Natural",
-    "厌氧水洗": "Anaerobic Washed",
-    "湿刨": "Wet-Hulled",
-    "低因": "Decaf",
-}
-
-_EN_ORIGIN_DISPLAY: dict[str, str] = {
-    "巴拿马": "Panama",
-    "埃塞俄比亚": "Ethiopia",
-    "哥伦比亚": "Colombia",
-    "哥斯达黎加": "Costa Rica",
-    "肯尼亚": "Kenya",
-    "印度尼西亚": "Indonesia",
-    "印尼": "Indonesia",
-    "云南": "Yunnan",
-    "中国云南": "Yunnan, China",
-    "巴西": "Brazil",
-    "危地马拉": "Guatemala",
-    "卢旺达": "Rwanda",
-    "布隆迪": "Burundi",
-    "萨尔瓦多": "El Salvador",
-    "秘鲁": "Peru",
-    "洪都拉斯": "Honduras",
-    "也门": "Yemen",
-}
-
 _ROAST_DISPLAY: dict[str, tuple[str, str]] = {
     "medium_dark": ("中深烘", "Medium-Dark"),
     "dark": ("深烘", "Dark Roast"),
 }
-
-
-def _display_process(process: str, lang: Language) -> str:
-    cleaned = process.strip()
-    if lang == "zh":
-        return _ZH_PROCESS_DISPLAY.get(cleaned.lower(), cleaned)
-    return _EN_PROCESS_DISPLAY.get(cleaned, cleaned)
-
-
-def _display_origin(origin: str, lang: Language) -> str:
-    cleaned = origin.strip()
-    if lang == "en":
-        return _EN_ORIGIN_DISPLAY.get(cleaned, cleaned)
-    return cleaned
 
 
 def _build_bean_meta_items(
@@ -735,12 +654,13 @@ def _build_bean_meta_items(
     *,
     hot_water_only: bool = False,
 ) -> list[str]:
+    """Render origin/process verbatim as recorded (closed RoastLevel enum localized)."""
     items: list[str] = []
     if bean is not None:
-        if bean.origin:
-            items.append(_display_origin(bean.origin, lang))
-        if bean.process:
-            items.append(_display_process(bean.process, lang))
+        if bean.origin and bean.origin.strip():
+            items.append(bean.origin.strip())
+        if bean.process and bean.process.strip():
+            items.append(bean.process.strip())
         if bean.roast_level in _ROAST_DISPLAY:
             zh_r, en_r = _ROAST_DISPLAY[bean.roast_level]
             items.append(zh_r if lang == "zh" else en_r)
@@ -749,17 +669,6 @@ def _build_bean_meta_items(
             if eff_days is not None and eff_days >= 0:
                 items.append(f"养豆 {eff_days} 天" if lang == "zh" else f"{eff_days}d off roast")
     return items
-
-
-def _fallback_flavor_copy(bean: Bean | None, lang: Language) -> str | None:
-    if bean is None or not bean.tasting_notes:
-        return None
-    notes = [n.strip() for n in bean.tasting_notes if n.strip()][:4]
-    if not notes:
-        return None
-    if lang == "zh":
-        return f"预计呈现{'、'.join(notes)}风味，放温后甜感会更明显。"
-    return f"Expected notes of {', '.join(notes)}, opening up sweeter as it cools."
 
 
 def _derive_truthful_method_name(
@@ -858,8 +767,6 @@ def build_brew_summary(
     eff_copy = (
         card_copy or record.card_copy or (record.summary.card_copy if record.summary else None)
     )
-    if eff_copy is None and not hot_water_only:
-        eff_copy = _fallback_flavor_copy(bean, lang)
     if hot_water_only:
         eff_copy = None
 

@@ -317,102 +317,6 @@
       },
       "title": "RecipeProvenance",
       "type": "object"
-    },
-    "RecipeSuitability": {
-      "additionalProperties": false,
-      "description": "Optional structured matching metadata for two-stage recipe recommendation.",
-      "properties": {
-        "roast_levels": {
-          "items": {
-            "enum": [
-              "ultra_light",
-              "light",
-              "light_medium",
-              "medium",
-              "medium_dark",
-              "dark",
-              "unknown"
-            ],
-            "type": "string"
-          },
-          "title": "Roast Levels",
-          "type": "array"
-        },
-        "processes": {
-          "items": {
-            "type": "string"
-          },
-          "title": "Processes",
-          "type": "array"
-        },
-        "brew_style": {
-          "anyOf": [
-            {
-              "enum": [
-                "hot",
-                "iced"
-              ],
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Brew Style"
-        },
-        "origins": {
-          "items": {
-            "type": "string"
-          },
-          "title": "Origins",
-          "type": "array"
-        },
-        "varietals": {
-          "items": {
-            "type": "string"
-          },
-          "title": "Varietals",
-          "type": "array"
-        },
-        "rest_days_min": {
-          "anyOf": [
-            {
-              "maximum": 180,
-              "minimum": 0,
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Rest Days Min"
-        },
-        "rest_days_max": {
-          "anyOf": [
-            {
-              "maximum": 365,
-              "minimum": 0,
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Rest Days Max"
-        },
-        "flavor_targets": {
-          "items": {
-            "type": "string"
-          },
-          "title": "Flavor Targets",
-          "type": "array"
-        }
-      },
-      "title": "RecipeSuitability",
-      "type": "object"
     }
   },
   "additionalProperties": false,
@@ -550,18 +454,6 @@
       },
       "title": "Tags",
       "type": "array"
-    },
-    "suitability": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/RecipeSuitability"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "description": "Optional structured applicability metadata for recipe recommendation"
     },
     "provenance": {
       "anyOf": [

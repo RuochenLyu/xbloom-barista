@@ -53,47 +53,6 @@ def _validate_safe_id(value: str, label: str) -> str:
     return cleaned
 
 
-def _normalize_process_canonical(proc: str | None) -> str | None:
-    """Normalize bilingual coffee processing names so '水洗' and 'washed' deduplicate cleanly."""
-    if not proc:
-        return None
-    s = " ".join(proc.strip().lower().split())
-    if not s:
-        return None
-    alias_map = {
-        "水洗": "washed",
-        "washed": "washed",
-        "日晒": "natural",
-        "日曬": "natural",
-        "natural": "natural",
-        "蜜处理": "honey",
-        "蜜處理": "honey",
-        "honey": "honey",
-        "红蜜": "red honey",
-        "紅蜜": "red honey",
-        "red honey": "red honey",
-        "黄蜜": "yellow honey",
-        "黃蜜": "yellow honey",
-        "yellow honey": "yellow honey",
-        "黑蜜": "black honey",
-        "black honey": "black honey",
-        "白蜜": "white honey",
-        "white honey": "white honey",
-        "厌氧水洗": "anaerobic washed",
-        "厭氧水洗": "anaerobic washed",
-        "anaerobic washed": "anaerobic washed",
-        "厌氧日晒": "anaerobic natural",
-        "厭氧日曬": "anaerobic natural",
-        "anaerobic natural": "anaerobic natural",
-        "厌氧": "anaerobic",
-        "anaerobic": "anaerobic",
-        "湿刨": "wet-hulled",
-        "wet-hulled": "wet-hulled",
-        "wet hulled": "wet-hulled",
-    }
-    return alias_map.get(s, s)
-
-
 @contextlib.contextmanager
 def brew_record_lock(config: AppConfig, brew_id: str) -> Iterator[None]:
     """Cross-process exclusive lock for mutating a single brew YAML + SQLite row safely."""
@@ -294,16 +253,17 @@ class JournalStore:
         process: str | None = None,
         warnings_out: list[dict[str, Any]] | None = None,
     ) -> Bean | None:
-        """Find an existing bean by normalized (name, roaster, roast_date, process) for deduplication.
+        """Find an existing bean by normalized ``(name, roaster[, roast_date])`` without semantic dictionaries.
 
-        Normalizes bilingual process aliases ('水洗' == 'washed') and avoids merging conflicting
-        processes or conflicting roast dates. When roast_date is omitted while multiple dated
-        batches exist, matches the most recent batch and emits ``W_BEAN_UNDATED_MATCHED_LATEST``
-        instead of spawning duplicate undated bean records on repeated bag scans.
+        Free-text ``process`` is deliberately excluded from the identity key so arbitrary roaster
+        wording or language differences never split memory; when ``process`` text differs literally
+        on a matched bean, emits ``W_BEAN_PROCESS_DIFFERS`` so the LLM can pass ``fork: true`` if
+        it is genuinely a different lot. When ``roast_date`` is omitted while multiple dated batches
+        exist, matches the newest batch and emits ``W_BEAN_UNDATED_MATCHED_LATEST``.
         """
         target_name = " ".join(name.strip().lower().split())
         target_roaster = " ".join(roaster.strip().lower().split()) if roaster else None
-        target_proc = _normalize_process_canonical(process)
+        target_proc = " ".join(process.strip().lower().split()) if process else None
         target_date = (
             roast_date.isoformat()
             if hasattr(roast_date, "isoformat")
@@ -319,57 +279,69 @@ class JournalStore:
             )
             if target_roaster and ex_roaster and target_roaster != ex_roaster:
                 continue
-            ex_proc = _normalize_process_canonical(existing.process)
-            if target_proc and ex_proc and target_proc != ex_proc:
-                continue
             ex_date = existing.roast_date.isoformat() if existing.roast_date else None
             if target_date and ex_date and target_date != ex_date:
                 continue
             candidates.append(existing)
         if not candidates:
             return None
+
+        matched: Bean | None = None
         if len(candidates) == 1:
-            return candidates[0]
-        if target_date:
+            matched = candidates[0]
+        elif target_date:
             exact_dated = [
                 b for b in candidates if b.roast_date and b.roast_date.isoformat() == target_date
             ]
             if len(exact_dated) == 1:
-                return exact_dated[0]
-            return None
-        # Undated re-scan with multiple existing batches -> match the latest batch (never split memory)
-        candidates.sort(
-            key=lambda b: (
-                b.roast_date.isoformat() if b.roast_date else "",
-                b.created_at.isoformat() if b.created_at else "",
-            ),
-            reverse=True,
-        )
-        latest = candidates[0]
-        if warnings_out is not None:
-            warnings_out.append(
-                {
-                    "code": "W_BEAN_UNDATED_MATCHED_LATEST",
-                    "message": (
-                        f"Roast date omitted while {len(candidates)} batches of '{name}' exist; "
-                        f"matched latest batch '{latest.id}' (roast_date={latest.roast_date})."
-                    ),
-                }
+                matched = exact_dated[0]
+            else:
+                return None
+        else:
+            # Undated re-scan with multiple existing batches -> match latest and warn transparently
+            candidates.sort(
+                key=lambda b: (
+                    b.roast_date.isoformat() if b.roast_date else "",
+                    b.created_at.isoformat() if b.created_at else "",
+                ),
+                reverse=True,
             )
-        return latest
+            matched = candidates[0]
+            if warnings_out is not None:
+                warnings_out.append(
+                    {
+                        "code": "W_BEAN_UNDATED_MATCHED_LATEST",
+                        "message": (
+                            f"Roast date omitted while {len(candidates)} batches of '{name}' exist; "
+                            f"matched latest batch '{matched.id}' (roast_date={matched.roast_date})."
+                        ),
+                    }
+                )
+
+        if matched is not None and target_proc and matched.process:
+            ex_proc = " ".join(matched.process.strip().lower().split())
+            if ex_proc and ex_proc != target_proc and warnings_out is not None:
+                warnings_out.append(
+                    {
+                        "code": "W_BEAN_PROCESS_DIFFERS",
+                        "message": (
+                            f"Reused bean '{matched.id}' whose stored process is {matched.process!r} "
+                            f"(incoming: {process!r}); pass `fork: true` if this is a distinct lot."
+                        ),
+                    }
+                )
+        return matched
 
     def list_same_name_beans(
         self,
         *,
         name: str,
         roaster: str | None = None,
-        process: str | None = None,
         exclude_bean_id: str | None = None,
     ) -> list[Bean]:
-        """Return other batches sharing normalized (name, roaster, compatible process), newest first."""
+        """Return other batches sharing normalized ``(name, roaster)``, newest first."""
         target_name = " ".join(name.strip().lower().split())
         target_roaster = " ".join(roaster.strip().lower().split()) if roaster else None
-        target_proc = _normalize_process_canonical(process)
         out: list[Bean] = []
         for b in self.list_beans():
             if exclude_bean_id and b.id == exclude_bean_id:
@@ -378,9 +350,6 @@ class JournalStore:
                 continue
             ex_roaster = " ".join(b.roaster.strip().lower().split()) if b.roaster else None
             if target_roaster and ex_roaster and target_roaster != ex_roaster:
-                continue
-            ex_proc = _normalize_process_canonical(b.process)
-            if target_proc and ex_proc and target_proc != ex_proc:
                 continue
             out.append(b)
         out.sort(

@@ -80,8 +80,8 @@ command_timeout_s = 3.0
 # 冲煮硬件与个人偏好
 water_source = "tank"              # "tank"（500 mL 硬限）| "plumbed"（需机身同时确认直饮水路）
 default_dripper = "omni"           # "omni" | "other" | "xpod"
-preferred_ratio = 17.0             # 个人偏爱粉水比（仅在豆性兼容候选内加权）
-preferred_pours = 5                # 个人偏爱注水段数
+preferred_ratio = 17.0             # 个人偏爱粉水比（作为偏好参考传给 AI；旧版规则模式在豆性兼容候选内加权）
+preferred_pours = 5                # 个人偏爱注水段数（作为偏好参考传给 AI）
 
 # 远程自动开冲与模式自动化（开源默认关闭；仅个人本机知情后按需开启）
 allow_remote_start = false         # 设为 true 后方可使用 `xbar brew start` / MCP `brew_start`

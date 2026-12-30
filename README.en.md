@@ -27,11 +27,11 @@ An AI barista for the xBloom Studio. Send it a photo of your coffee bag, say wha
 
 ## Things you can ask
 
-- "Make it brighter." "More body." "Iced today." "Use 18 grams."
+- "Make it brighter." "More body." "Iced today." "Use 18 grams." "Try a different method."
 - "Why so coarse for this one?"
-- "That last cup was bitter. What should I change?"
+- "That last cup turned sour as it cooled. What should I change?"
 
-If you have a usual ratio or number of pours, put it in the config and the barista will lean that way when it suits the coffee. Your beans, brew history, and tasting notes are saved on your computer in `~/.xbloom-barista/`. Photos and chat go through whichever AI tool you use.
+It isn't locked to fixed templates: the AI sees every method compatible with your dripper, remembers casual tasting notes across beans and earlier roast batches, and can tune any pour's temperature, pause, grind, or RPM—or compose a custom profile—while deterministic offline checks guard hardware limits. Put your usual ratio or pour count in `config.toml` as a hint. Your beans, brew history, and tasting notes stay locally in `~/.xbloom-barista/`; photos and chat go through whichever AI tool you use.
 
 ## Setup
 
@@ -74,13 +74,15 @@ From the same terminal, start your AI tool in the project folder.
 
 Out of the box, the AI only loads the recipe. No water flows until you press start on the machine.
 
-To start brews by saying "go", add this to `config.toml`:
+To start brews by saying "go"—and let it handle Pro/Preset mode switching so you don't have to triple-press the middle dial—add these lines to `config.toml`:
 
 ```toml
 allow_remote_start = true
+auto_switch_pro = true     # optional: switch from Preset (auto) to Pro before brewing
+post_brew_mode = "auto"    # optional: switch back to Preset after brewing ("restore" | "keep")
 ```
 
-You'll get a brew card when the cup is done. To get one when you start by hand, load the recipe with `xbar brew load <recipe-file> --watch 300`, then run `xbar brew result <brew_id>` after the brew.
+You'll get a brew card when the cup is done (inline HTML or cached PNG). To get one when you start by hand, load the recipe with `xbar brew load <recipe-file> --watch 300`, then run `xbar brew result <brew_id>` after the brew.
 
 The software can't see whether your cup and filter are in place. Stay with the machine while it brews, don't put it on a timer, and cut the power if you ever need an emergency stop while water is flowing.
 

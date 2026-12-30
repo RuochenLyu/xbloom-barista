@@ -80,8 +80,8 @@ command_timeout_s = 3.0
 # Hardware & personal brew baseline
 water_source = "tank"              # "tank" (500 mL cap) | "plumbed" (requires machine tap confirmation)
 default_dripper = "omni"           # "omni" | "other" | "xpod"
-preferred_ratio = 17.0             # Boosted inside roast-compatible candidates
-preferred_pours = 5                # Boosted inside roast-compatible candidates
+preferred_ratio = 17.0             # Passed as a preference hint to the AI barista (also boosts legacy rule matches)
+preferred_pours = 5                # Passed as a preference hint to the AI barista
 
 # Opt-in remote brew start & mode automation (disabled by default; enable locally when desired)
 allow_remote_start = false         # Required for `xbar brew start` / MCP `brew_start`

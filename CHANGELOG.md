@@ -2,6 +2,20 @@
 
 遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与语义化版本规范。
 
+## [Unreleased]
+
+### Added
+- **大模型优先咖啡师决策引擎（LLM-first Barista）**：
+  - 新增 `xbar context --menu`（MCP `get_brew_context(menu=True)`）：仅按物理兼容性过滤，向大模型完整展示全部兼容流派（如 Omni 44 套热/冰方案），并聚合参数级同批历史 `cups`、可靠基线 `baseline.brew`、同名跨批次 `other_batches`、含未打分原话的跨豆 `taste_notes` 与 `recent_brews`，严格封顶 `<= 10 KiB` 最终 JSON 输出。
+  - 新增 `xbar brew plan --request -`（MCP `brew_plan`）与统一 `--request` / `--plan` 执行入口：支持 `base + set`（含单段 `at` 覆写、整温平移 `temp_shift` 与非 15g 基底防误冲保护）及完整自创 `recipe`，冻结 24 小时有效、防篡改的不可变 `plan_id`。
+  - 新增外科手术式 `±2 mL` float32 提交门求解器（超差或双显式冲突不静默改写，报 `E_RECIPE_INCONSISTENT` 并附可编译 `keep_pours`/`keep_ratio` 修复建议）与 6 项前哨软护栏（`E_NEEDS_REASON`），以及 `intent: explore` 结构新颖度校验。
+- **Pro / 预制（Auto）模式全自动切换**：新增 `xbar device mode pro|auto`（`11511`，已在 J15 `V12.0D.500` 实机验证）及 `config.toml` 的 `auto_switch_pro` / `post_brew_mode` 配置，冲前自动切 Pro、冲完自动切回预制或原模式，同时显著缩短启动握手耗时。
+- **内联结果卡、单 PNG 缓存与连续冲煮体验**：新增 `xbar journal card --embed-html`（零外链轻量 HTML 对话内联展示）、`xbar data clean` 与 `max_cached_cards` 自动清理、冲完低水量提示 `water_enough_at_end`，以及连续冲煮阻塞项合并上报。
+
+### Fixed & Hardened
+- **防重、冰门禁与并发写加固**：`physical_recipe_hash` 仅针对蓝牙动作（不受改名、改备注或改杯底冰量影响），`--no-log` 增补短期设备锁防重账本，`--again` 严禁绕过未决 `unknown` 杯；冰手冲确认统一收口为 `brew start --ice-ready` 顶层参数；新增跨进程单杯文件锁（`brew_record_lock`）与 `save_brew_preserving_tasting()`，避免后台收尾与品鉴反馈并发丢更新，并支持多行反馈幂等追加与只传 `--overall` 保留既有缺陷。
+- **豆档去重与硬件遥测**：中英文处理法归一化（`水洗` == `washed`），多批次下无日期重扫自动归并最新批次并发出提醒；隔离跨杯 `40523` 出水量峰值，防止前杯 IDLE 残留污染下一杯中止记录；`journal feedback` 不再回显设备序列号。
+
 ## [0.3.0] - 2026-12-23
 
 ### Added
